@@ -20,7 +20,7 @@ DEVICE=radar START=twrp simulator/run.sh OUT backup BACKUP
 DEVICE=radar simulator/run.sh OUT restore --force BACKUP
 uvx --with tox-uv tox -e simulator                # every simulator test
 uvx --with tox-uv tox -e simulator -- -m donut     # one device's
-uvx --with tox-uv tox -e simulator -- -m pr        # the runs each PR gets
+uvx --with tox-uv tox -e simulator -- -k donut-unlock  # one test
 python3 simulator/trace.py OUT.jsonl             # one command per line, for diff
 python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per range
 ```
@@ -29,25 +29,25 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   with `--simulator`, which the env passes, and pytest's `testpaths` leaves
   them out of a plain `pytest` or `tox`, because each starts Docker and the
   whole set took 18 minutes on a Mac. Each test is marked with its device, so
-  `-m` picks one device's. The four marked `pr` are the least that covers each
-  route's machinery once: `unlock` on each device from its simulated stock,
-  the default 8349, which it roots in place, and a biscuit's `stock` of 8349.
-  The rest cover one route each: the Fire OS 5 move, `--factory-reset`, which
-  writes Fire OS 6 over userdata, a donut's
-  `stock`, a radar backup and its restore, and the entry commands. Which build
+  `-m` picks one device's. The route tests cover one route each: `unlock` on
+  each device from its simulated stock, the default 8349, which it roots in
+  place, the Fire OS 5 move, `--factory-reset`, which writes Fire OS 6 over
+  userdata, `stock` on a biscuit and a donut, and a radar backup and its
+  restore. The entry tests cover the entry commands. Which build
   a route starts from is the unit tests' concern, so no test repeats a route
   per build. The entry tests run firebreak twice per case; the
   route tests run `run.sh` once per route, a radar backup and its restore
   included, and need firebreak's exit status 0 and its verdict. Each test's
   logs are in its pytest temporary folder.
 - `.github/workflows/simulator.yml` runs them on GitHub's Ubuntu runners,
-  one job per route or per device's entry commands, all at once. A pull request
-  that touches `firebreak/`, `simulator/` or the workflow gets the four `pr`
-  runs; a push to main, or a run started by hand, gets every test. It is not a
-  required check, so a slow run never holds up a merge. `simulator/fetch.py`
-  first downloads what `dot.py create` reads for the device, through
-  firebreak's own `fetch`, which tries the mirror first. firebreak fetches the
-  OTAs itself during the run, into the simulator's cache, and after a passing
+  one job per route or per device's entry commands, all at once. A pull
+  request or a push to main that touches `firebreak/`, `simulator/`,
+  `pyproject.toml` or the workflow runs every test, as does a run started by
+  hand. It is not a required check, so a slow run never holds up a merge.
+  `simulator/fetch.py` first downloads what `dot.py create` reads for the
+  device, through firebreak's own `fetch`, which tries the mirror first.
+  firebreak fetches the OTAs itself during the run, into the simulator's
+  cache, and after a passing
   run `fetch.py --keep` copies each download firebreak names from there into
   `~/.cache/firebreak`. It skips the files firebreak writes for itself, which
   would carry one run's state into the next. Each job caches

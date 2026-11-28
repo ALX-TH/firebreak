@@ -11,9 +11,6 @@ if TYPE_CHECKING:
     import pathlib
 
 
-PR = pytest.mark.pr
-
-
 def route(
     *, arguments: list[str], device: str, out: pathlib.Path, start: str
 ) -> tuple[int, str]:
@@ -62,7 +59,7 @@ def test_a_radar_backup_restores_onto_the_echo_it_came_from(
             ["unlock"],
             "is rooted: Fire OS 6",
             id="biscuit-unlock",
-            marks=[pytest.mark.biscuit, PR],
+            marks=pytest.mark.biscuit,
         ),
         pytest.param(
             "biscuit",
@@ -70,7 +67,7 @@ def test_a_radar_backup_restores_onto_the_echo_it_came_from(
             ["stock"],
             "Stock 8349 is written",
             id="biscuit-stock",
-            marks=[pytest.mark.biscuit, PR],
+            marks=pytest.mark.biscuit,
         ),
         pytest.param(
             "radar",
@@ -78,7 +75,7 @@ def test_a_radar_backup_restores_onto_the_echo_it_came_from(
             ["unlock"],
             "is rooted: Fire OS 6",
             id="radar-unlock",
-            marks=[pytest.mark.radar, PR],
+            marks=pytest.mark.radar,
         ),
         pytest.param(
             "donut",
@@ -86,7 +83,7 @@ def test_a_radar_backup_restores_onto_the_echo_it_came_from(
             ["unlock"],
             "is rooted: Fire OS 6",
             id="donut-unlock",
-            marks=[pytest.mark.donut, PR],
+            marks=pytest.mark.donut,
         ),
         pytest.param(
             "biscuit",

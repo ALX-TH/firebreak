@@ -118,7 +118,6 @@ def pytest_collection_modifyitems(
 def pytest_configure(config: pytest.Config) -> None:
     for device in DEVICES:
         config.addinivalue_line("markers", f"{device}: needs a simulated {device}")
-    config.addinivalue_line("markers", "pr: one of the runs every pull request gets")
 
 
 def verdict(*, said: str) -> str:
