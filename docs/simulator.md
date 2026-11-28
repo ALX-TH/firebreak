@@ -31,9 +31,9 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   whole set took 18 minutes on a Mac. Each test is marked with its device, so
   `-m` picks one device's. The four marked `pr` are the least that covers each
   route's machinery once: `unlock` on each device from its simulated stock,
-  which writes Fire OS 6 over userdata on a biscuit and a radar and roots a
-  donut's 8349 in place, and a biscuit's `stock` of the default 8349. The rest
-  cover one route each: the Fire OS 5 move, `--factory-reset`, a donut's
+  the default 8349, which it roots in place, and a biscuit's `stock` of 8349.
+  The rest cover one route each: the Fire OS 5 move, `--factory-reset`, which
+  writes Fire OS 6 over userdata, a donut's
   `stock`, a radar backup and its restore, and the entry commands. Which build
   a route starts from is the unit tests' concern, so no test repeats a route
   per build. The entry tests run firebreak twice per case; the
@@ -58,10 +58,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   download gets saved. The jobs share the image's layers in GitHub's cache,
   so the source downloads and the compile run again only when
   `simulator/Dockerfile` changes. A failed job uploads its pytest temporary
-  folder, with every run's log. The `pr` runs still start from each device's
-  built-in stock in `dot.py`: 8146 on a biscuit and 6436 on a radar, whose
-  LKs take `fastbrick-20221007.img`, where the default 8349's takes
-  `fastbrick-20260617.img`.
+  folder, with every run's log.
 - `run.sh` makes a new Dot, runs firebreak, and leaves `OUT.log`, the trace
   (`OUT.jsonl` and `OUT.txt`), a disk snapshot (`OUT.snapshot`) and the raw
   partition table (`OUT.table`: LBA 0 to 33, then the last 33 sectors).
@@ -93,6 +90,9 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   so another case, a link, a trailing slash or a relative path does not get
   past it. It also refuses when `HOME` is not set, and when the `firebreak`
   folder is a link. firebreak would otherwise write the real cache.
+- A new Dot holds Fire OS 6 8349, firebreak's default build on every device,
+  with the LK that build ships: `2c3569d-20260617` on a biscuit and a radar,
+  which takes `fastbrick-20260617.img`.
 - `START=fastboot`, the default, starts in stock fastboot. `START=no-light`
   erases boot0 and leaves the Dot unplugged. `run.sh` plugs it in when
   firebreak asks for the short, asks for the bootrom as the start of an
