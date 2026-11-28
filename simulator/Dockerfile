@@ -3,20 +3,20 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bzip2 ca-certificates curl gcc libc6-dev make zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL -o /busybox.tar.bz2 https://busybox.net/downloads/busybox-1.22.1.tar.bz2 \
+RUN curl -fsSL -o /busybox.tar.gz https://github.com/mirror/busybox/archive/refs/tags/1_22_1.tar.gz \
     && curl -fsSL -o /pigz.tar.gz https://github.com/madler/pigz/archive/refs/tags/v2.2.5.tar.gz \
     && curl -fsSL -o /toybox.tar.gz https://landley.net/toybox/downloads/toybox-0.7.6.tar.gz \
-    && curl -fsSL -o /zlib.tar.gz https://zlib.net/fossils/zlib-1.2.8.tar.gz \
+    && curl -fsSL -o /zlib.tar.gz https://github.com/madler/zlib/archive/refs/tags/v1.2.8.tar.gz \
     && printf '%s\n' \
-        'ae0b029d0a9e4dd71a077a790840e496dd838998e4571b87b60fed7462b6678b  /busybox.tar.bz2' \
+        '98117fe44cad2a283acf2bf574b7866226cf73c81ddd1a8b520bccfc88178c00  /busybox.tar.gz' \
         'c08ca41a00f9f1140a5cb9f90cb20189e81d219f63267f51f3fb1bca71e03abd  /pigz.tar.gz' \
         'e2c9643ebc2bcdec4d8f8db25d0b428dbe0928f7b730052dbbd25db47fb9db95  /toybox.tar.gz' \
-        '36658cb768a54c1d4dec43c3116c27ed893e88b02ecfcb44f2166f9c0b7f2a0d  /zlib.tar.gz' \
+        'e380bd1bdb6447508beaa50efc653fe45f4edc1dafe11a251ae093e0ee97db9a  /zlib.tar.gz' \
         | sha256sum -c \
-    && tar -C / -xjf /busybox.tar.bz2 && tar -C / -xzf /pigz.tar.gz && tar -C / -xzf /toybox.tar.gz \
+    && tar -C / -xzf /busybox.tar.gz && tar -C / -xzf /pigz.tar.gz && tar -C / -xzf /toybox.tar.gz \
     && tar -C / -xzf /zlib.tar.gz
 RUN printf '#include <time.h>\nstatic inline int stime(const time_t *t) { struct timespec s = {*t, 0}; return clock_settime(CLOCK_REALTIME, &s); }\n' > /stime.h \
-    && cd /busybox-1.22.1 && make defconfig >/dev/null \
+    && cd /busybox-1_22_1 && make defconfig >/dev/null \
     && sed -i 's|^CONFIG_EXTRA_CFLAGS=.*|CONFIG_EXTRA_CFLAGS="-include /stime.h"|' .config \
     && for name in FEATURE_HAVE_RPC FEATURE_INETD_RPC FEATURE_MOUNT_NFS; do \
         sed -i "s/^CONFIG_$name=y/# CONFIG_$name is not set/" .config; \
@@ -39,7 +39,7 @@ RUN apt-get update \
         cpio e2fsprogs gdisk mksh original-awk python3 python3-fusepy unzip \
         util-linux \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=build /busybox-1.22.1/busybox /pigz-2.2.5/pigz /toybox-0.7.6/toybox /su /opt/dot/
+COPY --from=build /busybox-1_22_1/busybox /pigz-2.2.5/pigz /toybox-0.7.6/toybox /su /opt/dot/
 COPY --from=build /zlib-1.2.8/minigzip /opt/dot/gzip
 RUN chmod 4755 /opt/dot/su && printf 'ro.build.product=biscuit\n' > /default.prop
 COPY device/ /sim/bin/
