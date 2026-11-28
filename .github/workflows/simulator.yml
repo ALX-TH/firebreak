@@ -44,6 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { device: biscuit, run: biscuit-8146-unlock, select: biscuit-8146-unlock }
           - { device: biscuit, run: biscuit-entries, select: "test_an_entry and biscuit" }
           - { device: biscuit, run: biscuit-factory-reset, select: biscuit-factory-reset }
           - { device: biscuit, run: biscuit-fireos5-move, select: biscuit-fireos5-move }
@@ -52,6 +53,7 @@ jobs:
           - { device: donut, run: donut-entries, select: "test_an_entry and donut" }
           - { device: donut, run: donut-stock, select: donut-stock }
           - { device: donut, run: donut-unlock, select: donut-unlock }
+          - { device: radar, run: radar-6436-unlock, select: radar-6436-unlock }
           - { device: radar, run: radar-backup-restore, select: radar_backup }
           - { device: radar, run: radar-entries, select: "test_an_entry and radar" }
           - { device: radar, run: radar-unlock, select: radar-unlock }

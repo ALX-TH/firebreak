@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: [DEVICE=radar|donut] [START=no-light|twrp|stock-booted|fireos5] simulator/run.sh OUT TARGET [FLAG...]
+# Usage: [DEVICE=radar|donut] [START=no-light|twrp|stock-booted|fireos5] [STOCK=BUILD] simulator/run.sh OUT TARGET [FLAG...]
 # Create a fresh simulated Dot, or with DEVICE=radar an Echo (2nd
 # Generation) and with DEVICE=donut an Echo Dot (3rd Generation), whose
 # button is held into its bootrom when firebreak asks, in stock fastboot or,
@@ -9,6 +9,8 @@
 # START=stock-booted starts the stock Fire OS, which answers no adb.
 # START=fireos5 runs `unlock fireos5` first, into OUT.fireos5.log, then gives
 # that rooted Fire OS 5.5.5.4 a setup to keep and restarts it.
+# STOCK names the stock Fire OS 6 build the Dot holds, dot.py's default when
+# left out.
 # Run firebreak to TARGET with FLAGs, under the simulator's
 # virtualenv and with the simulator first on PATH, and leave
 # OUT.log, OUT.jsonl, OUT.txt, OUT.snapshot and OUT.table. Destroy the Dot
@@ -36,7 +38,7 @@ FIREBREAK_SIM_SPEED=${FIREBREAK_SIM_SPEED:-20}
 export FIREBREAK_SIM_SPEED
 created=$start
 [ "$start" = fireos5 ] && created=fastboot
-python3 "$here/dot.py" create --device "$device" --runner $$ --start "$created" >/dev/null || exit 1
+python3 "$here/dot.py" create --device "$device" --runner $$ --start "$created" ${STOCK:+--stock "$STOCK"} >/dev/null || exit 1
 python=$work/venv/bin/python
 PATH="$here/bin:$PATH"
 export PATH

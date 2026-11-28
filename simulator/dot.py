@@ -3,7 +3,7 @@ Dot (3rd Generation) for firebreak.
 
 python3 simulator/dot.py create [--cache DIR] [--device biscuit|donut|radar]
     [--runner PID]
-    [--start fastboot|no-light|stock-booted|twrp]
+    [--start fastboot|no-light|stock-booted|twrp] [--stock BUILD]
 python3 simulator/dot.py plug
 python3 simulator/dot.py cycle
 python3 simulator/dot.py unplug
@@ -78,6 +78,7 @@ with open(node, "r+b") as disk:
 """
 BOOT_SECONDS = float(os.environ.get("FIREBREAK_SIM_BOOT_SECONDS", "3"))
 BY_NAME = "/dev/block/platform/mtk-msdc.0/by-name"
+DEFAULT_STOCK = "8349"
 DETACH_SHELL = "mkdir -p /sim/run && cat > /sim/run/loops && /sim/bin/sim-boot detach"
 DONUT_TABLE = (
     ("kb", 2048, 2048),
@@ -171,8 +172,16 @@ DEVICES = {
             "v2.0.0": "amonet-biscuit-v2.0.0.zip",
         },
         "sectors": 7651328,
-        "stock": "Fire OS 6.5.7.5 (NS6575/8349)",
-        "stock_lk": "2c3569d-20260617_045829",
+        "stocks": {
+            "8146": {
+                "lk": "63cb91b-20221007_072309",
+                "name": "Fire OS 6574.1 (NS65741/8146)",
+            },
+            "8349": {
+                "lk": "2c3569d-20260617_045829",
+                "name": "Fire OS 6.5.7.5 (NS6575/8349)",
+            },
+        },
         "table": STOCK_TABLE,
         "v2_lk": "63cb91b-20221007_072309",
     },
@@ -184,8 +193,12 @@ DEVICES = {
         "kit": "kamakiri-donut-v1.0.0.zip",
         "model": "AEODN",
         "sectors": 7634944,
-        "stock": "Fire OS 6.5.7.5 (NS6575/8349)",
-        "stock_lk": "6f7225e-20230407_013816",
+        "stocks": {
+            "8349": {
+                "lk": "6f7225e-20230407_013816",
+                "name": "Fire OS 6.5.7.5 (NS6575/8349)",
+            },
+        },
         "table": DONUT_TABLE,
     },
     "radar": {
@@ -201,8 +214,16 @@ DEVICES = {
         "model": "AEORD",
         "payloads": {"v2.0.0": "amonet-radar-v1.0.1.zip"},
         "sectors": 7651328,
-        "stock": "Fire OS 6.5.7.5 (NS6575/8349)",
-        "stock_lk": "2c3569d-20260617_051433",
+        "stocks": {
+            "6436": {
+                "lk": "63cb91b-20221007_073612",
+                "name": "Fire OS 6.5.7.2 (NS6572/6436)",
+            },
+            "8349": {
+                "lk": "2c3569d-20260617_051433",
+                "name": "Fire OS 6.5.7.5 (NS6575/8349)",
+            },
+        },
         "table": STOCK_TABLE,
         "v2_lk": "59779ca-20220524_183401",
     },
@@ -298,7 +319,9 @@ def boot(*, into: str, state: dict) -> None:
     sim_boot(action="boot", state=state)
     known = state["known"]
     known["lk"]["stock"] = stock_lks(
-        cache=pathlib.Path(state["cache"]), device=state["device"]
+        cache=pathlib.Path(state["cache"]),
+        description=state["stock_lk"],
+        device=state["device"],
     )
     spec = {
         "prefixes": {
@@ -378,7 +401,16 @@ def count_boot(*, state: dict) -> None:
     )
 
 
-def create(*, cache: pathlib.Path, device: str, runner: int, start: str) -> None:
+def create(
+    *, cache: pathlib.Path, device: str, runner: int, start: str, stock: str
+) -> None:
+    spec = DEVICES[device]
+    if stock not in spec["stocks"]:
+        message = (
+            f"a simulated {device} has no stock {stock}: {', '.join(spec['stocks'])}"
+        )
+        raise SystemExit(message)
+    built = spec["stocks"][stock]
     refuse_real_caches()
     previous = load().get("runner") if STATE.exists() else None
     if previous and previous != runner and is_runner(pid=previous):
@@ -390,17 +422,17 @@ def create(*, cache: pathlib.Path, device: str, runner: int, start: str) -> None
     TRACE.unlink(missing_ok=True)
     docker(arguments=["build", "-q", "-t", IMAGE, str(HERE)], capture_output=True)
     name = f"firebreak-sim-{uuid.uuid4().hex[:8]}"
-    spec = DEVICES[device]
     state = {
         "cache": str(cache),
         "container": name,
         "device": device,
-        "known": known_images(cache=cache, device=device),
+        "known": known_images(cache=cache, description=built["lk"], device=device),
         "mode": "none",
         "outcome": {},
         "runner": runner,
         "serial": SERIAL,
         "simulator": str(HERE),
+        "stock_lk": built["lk"],
         "vars": {},
     }
     save(state=state)
@@ -440,8 +472,12 @@ def create(*, cache: pathlib.Path, device: str, runner: int, start: str) -> None
             b"EMMC_BOOT".ljust(SECTOR, b"\0") + b"BRLYT\0SIM STOCK PRELOADER"
         ).ljust(262144, b"\x5a"),
         "/dev/block/mmcblk0rpmb": stock_rpmb(),
-        f"{BY_NAME}/lk_a": stock_lk(cache=cache, device=device),
-        f"{BY_NAME}/lk_b": stock_lk(cache=cache, device=device),
+        f"{BY_NAME}/lk_a": stock_lk(
+            cache=cache, description=built["lk"], device=device
+        ),
+        f"{BY_NAME}/lk_b": stock_lk(
+            cache=cache, description=built["lk"], device=device
+        ),
         f"{BY_NAME}/{recovery_part(device=device)}": STOCK_RECOVERY,
     }
     if "kit" in spec:
@@ -463,7 +499,7 @@ def create(*, cache: pathlib.Path, device: str, runner: int, start: str) -> None
             write_image(local=local, node=node, state=state)
     inside(
         command="mkdir -p /sim/stock/system/etc"
-        f" && printf 'ro.build.version.name={DEVICES[device]['stock']}\\n'"
+        f" && printf 'ro.build.version.name={built['name']}\\n'"
         " > /sim/stock/system/build.prop"
         " && printf '127.0.0.1 localhost\\n' > /sim/stock/system/etc/hosts"
         " && printf 'ro.adb.secure=1\\n' > /sim/stock/default.prop"
@@ -524,7 +560,7 @@ def decide(*, facts: dict, into: str, state: dict) -> dict:  # ruff: ignore[comp
         return {"mode": "preloader", "why": "lk_a holds no LK this simulator knows"}
     if "kit" in spec:
         return decide_kamakiri(facts=facts, into=into, lk=lk, state=state)
-    description = {"stock": spec["stock_lk"], "v1": LK_FIREOS5}.get(lk, spec["v2_lk"])
+    description = {"stock": state["stock_lk"], "v1": LK_FIREOS5}.get(lk, spec["v2_lk"])
     marker = (lk == "v1" and facts.get("expdb_fastboot")) or (
         lk == "v2" and facts.get("misc_fastboot")
     )
@@ -623,7 +659,7 @@ def decide_kamakiri(*, facts: dict, into: str, lk: str, state: dict) -> dict:  #
     known = state["known"]
     none = {"mode": "none", "why": ""}
     kaeru = identify(prefixes=facts["prefixes"].get("expdb", {}), table=known["kaeru"])
-    description = DEVICES[device]["stock_lk"]
+    description = state["stock_lk"]
     slot = facts["active"] or "a"
     marker = kaeru and facts.get("misc_bootonce")
     recovering = kaeru and facts.get("misc_recovery")
@@ -983,13 +1019,17 @@ def is_runner(*, pid: int) -> bool:
     return any(pathlib.Path(word).name == "run.sh" for word in said)
 
 
-def known_images(*, cache: pathlib.Path, device: str) -> dict:
+def known_images(*, cache: pathlib.Path, description: str, device: str) -> dict:
     spec = DEVICES[device]
     if "kit" in spec:
         with zipfile.ZipFile(cache / spec["kit"]) as kit:
             images = {
                 "kaeru": {"kaeru": [member(archive=kit, suffix=spec["kaeru"])]},
-                "lk": {"stock": [stock_lk(cache=cache, device=device)]},
+                "lk": {
+                    "stock": [
+                        stock_lk(cache=cache, description=description, device=device)
+                    ]
+                },
                 "recovery": {
                     "donut": [member(archive=kit, suffix="bin/twrp-donut.img")]
                 },
@@ -1007,7 +1047,7 @@ def known_images(*, cache: pathlib.Path, device: str) -> dict:
             lks["v1"] = [member(archive=v1, suffix="bin/lk.bin")]
             recoveries["v1"] = [member(archive=v1, suffix="bin/twrp.img")]
         recoveries["bboe"] = [(cache / "twrp-3.7.0_9-bboe2-biscuit.img").read_bytes()]
-    lks["stock"] = [stock_lk(cache=cache, device=device)]
+    lks["stock"] = [stock_lk(cache=cache, description=description, device=device)]
     return {
         "lk": {name: measured(images=images) for name, images in lks.items()},
         "recovery": {
@@ -1088,6 +1128,7 @@ def main() -> int:
         choices=("fastboot", "no-light", "stock-booted", "twrp"),
         default="fastboot",
     )
+    made.add_argument("--stock", default=DEFAULT_STOCK)
     commands.add_parser("cycle")
     commands.add_parser("destroy")
     commands.add_parser("halt")
@@ -1105,6 +1146,7 @@ def main() -> int:
             device=options.device,
             runner=options.runner,
             start=options.start,
+            stock=options.stock,
         )
     elif options.action in POWER:
         POWER[options.action]()
@@ -1579,22 +1621,22 @@ def start_bootrom() -> None:
         )
 
 
-def stock_lk(*, cache: pathlib.Path, device: str) -> bytes:
+def stock_lk(*, cache: pathlib.Path, description: str, device: str) -> bytes:
     if "kit" in DEVICES[device]:
         with zipfile.ZipFile(cache / DEVICES[device]["kit"]) as kit:
             return member(archive=kit, suffix="bin/lk-donut.bin")
     return (
-        (f"SIM STOCK LK {DEVICES[device]['stock_lk']}\0product\0{device.upper()}\0")
+        (f"SIM STOCK LK {description}\0product\0{device.upper()}\0")
         .encode()
         .ljust(STOCK_LK_SIZE, b"\xa5")
     )
 
 
-def stock_lks(*, cache: pathlib.Path, device: str) -> list[list]:
+def stock_lks(*, cache: pathlib.Path, description: str, device: str) -> list[list]:
     extracted = sorted((SIM_CACHE / TOOL_CACHE).glob(f"stock-{device}-*/lk.img"))
     return measured(
         images=[
-            stock_lk(cache=cache, device=device),
+            stock_lk(cache=cache, description=description, device=device),
             *(path.read_bytes() for path in extracted),
         ]
     )

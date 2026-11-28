@@ -12,13 +12,19 @@ if TYPE_CHECKING:
 
 
 def route(
-    *, arguments: list[str], device: str, out: pathlib.Path, start: str
+    *,
+    arguments: list[str],
+    device: str,
+    out: pathlib.Path,
+    start: str,
+    stock: str | None = None,
 ) -> tuple[int, str]:
+    chosen = {"STOCK": stock} if stock else {}
     ran = subprocess.run(
         ["timeout", "3600", str(HERE / "run.sh"), str(out), *arguments],
         capture_output=True,
         check=False,
-        env={**os.environ, "DEVICE": device, "START": start},
+        env={**os.environ, "DEVICE": device, "START": start, **chosen},
         stdin=subprocess.DEVNULL,
         text=True,
     )
@@ -119,3 +125,27 @@ def test_a_route_reaches_its_target(
     )
     assert status == 0, verdict(said=said)
     assert want in said, verdict(said=said)
+
+
+@pytest.mark.parametrize(
+    argnames=("device", "stock"),
+    argvalues=[
+        pytest.param(
+            "biscuit", "8146", id="biscuit-8146-unlock", marks=pytest.mark.biscuit
+        ),
+        pytest.param("radar", "6436", id="radar-6436-unlock", marks=pytest.mark.radar),
+    ],
+)
+def test_an_unlock_from_an_older_stock_installs_fire_os_6(
+    *, device: str, stock: str, tmp_path: pathlib.Path
+) -> None:
+    status, said = route(
+        arguments=["unlock"],
+        device=device,
+        out=tmp_path / "run",
+        start="fastboot",
+        stock=stock,
+    )
+    assert status == 0, verdict(said=said)
+    assert "installing Fire OS 6 8349, second slot" in said, verdict(said=said)
+    assert "is rooted: Fire OS 6" in said, verdict(said=said)

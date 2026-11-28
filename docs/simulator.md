@@ -10,6 +10,7 @@ simulator/run.sh OUT unlock fireos5
 START=no-light simulator/run.sh OUT short --device biscuit
 START=twrp simulator/run.sh OUT stock 8149
 DEVICE=radar simulator/run.sh OUT unlock fireos6
+DEVICE=radar STOCK=6436 simulator/run.sh OUT unlock
 DEVICE=radar START=twrp simulator/run.sh OUT stock 6436
 DEVICE=radar START=no-light simulator/run.sh OUT short --device radar
 DEVICE=donut START=stock-booted simulator/run.sh OUT unlock fireos6
@@ -25,20 +26,22 @@ python3 simulator/trace.py OUT.jsonl             # one command per line, for dif
 python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per range
 ```
 
-- The `simulator` tox env runs `simulator/tests` with pytest. They run only
-  with `--simulator`, which the env passes, and pytest's `testpaths` leaves
-  them out of a plain `pytest` or `tox`, because each starts Docker and the
-  whole set took 18 minutes on a Mac. Each test is marked with its device, so
-  `-m` picks one device's. The route tests cover one route each: `unlock` on
-  each device from its simulated stock, the default 8349, which it roots in
-  place, the Fire OS 5 move, `--factory-reset`, which writes Fire OS 6 over
-  userdata, `stock` on a biscuit and a donut, and a radar backup and its
-  restore. The entry tests cover the entry commands. Which build
-  a route starts from is the unit tests' concern, so no test repeats a route
-  per build. The entry tests run firebreak twice per case; the
-  route tests run `run.sh` once per route, a radar backup and its restore
-  included, and need firebreak's exit status 0 and its verdict. Each test's
-  logs are in its pytest temporary folder.
+- The `simulator` tox env runs `simulator/tests` with pytest. They run only with
+  `--simulator`, which the env passes, and pytest's `testpaths` leaves them out
+  of a plain `pytest` or `tox`, because each starts Docker and the whole set
+  took 18 minutes on a Mac. Each test is marked with its device, so `-m` picks
+  one device's. The route tests cover one route each: `unlock` on each device
+  from its simulated stock, the default 8349, which it roots in place, `unlock`
+  on a biscuit from 8146 and a radar from 6436, which fastbricks on the 2022 LK
+  and then installs 8349, the Fire OS 5 move, `--factory-reset`, which writes
+  Fire OS 6 over userdata, `stock` on a biscuit and a donut, and a radar backup
+  and its restore. The entry tests cover the entry commands. The two older
+  stocks are there for the Fire OS 6 install and the 2022 fastbrick, which a
+  start on 8349 never reaches. Otherwise which build a route starts from is the
+  unit tests' concern, so no test repeats a route per build. The entry tests run
+  firebreak twice per case; the route tests run `run.sh` once per route, a radar
+  backup and its restore included, and need firebreak's exit status 0 and its
+  verdict. Each test's logs are in its pytest temporary folder.
 - `.github/workflows/simulator.yml` runs them on GitHub's Ubuntu runners,
   one job per route or per device's entry commands, all at once. A pull
   request or a push to main that touches `firebreak/`, `simulator/`,
@@ -92,7 +95,10 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   folder is a link. firebreak would otherwise write the real cache.
 - A new Dot holds Fire OS 6 8349, firebreak's default build on every device,
   with the LK that build ships: `2c3569d-20260617` on a biscuit and a radar,
-  which takes `fastbrick-20260617.img`.
+  which takes `fastbrick-20260617.img`. `STOCK=8146` on a biscuit and
+  `STOCK=6436` on a radar start it on an older build instead, with the
+  `63cb91b-20221007` LK, which takes `fastbrick-20221007.img`; `stocks` in
+  `dot.py` lists each device's, and `dot.py create --stock` takes the same.
 - `START=fastboot`, the default, starts in stock fastboot. `START=no-light`
   erases boot0 and leaves the Dot unplugged. `run.sh` plugs it in when
   firebreak asks for the short, asks for the bootrom as the start of an
