@@ -43,6 +43,6 @@ COPY --from=build /busybox-1_22_1/busybox /pigz-2.2.5/pigz /toybox-0.7.6/toybox 
 COPY --from=build /zlib-1.2.8/minigzip /opt/dot/gzip
 RUN chmod 4755 /opt/dot/su && printf 'ro.build.product=biscuit\n' > /default.prop
 COPY device/ /sim/bin/
-COPY flavours/ /sim/manifests/
-RUN chmod 755 /sim/bin/* && /sim/bin/sim-flavours
+COPY flavors/ /sim/manifests/
+RUN chmod 755 /sim/bin/* && /sim/bin/sim-flavors
 CMD ["sleep", "infinity"]

@@ -418,7 +418,7 @@ def usb_devices() -> list:
     except (OSError, ValueError):
         return []
     mode = state.get("mode")
-    if mode == "recovery" and state.get("outcome", {}).get("flavour") == "twrp-3.2.3":
+    if mode == "recovery" and state.get("outcome", {}).get("flavor") == "twrp-3.2.3":
         mode = "recovery 3.2.3"
     downloading = {
         "bootrom": (MEDIATEK_VENDOR_ID, BOOTROM_PRODUCT_ID, "", ""),

@@ -62,7 +62,7 @@ WEAR_REVISION = 7
 
 def dot_details(*, asked: Callable[..., str]) -> list[str]:
     said = [
-        labelled(label=name, value=asked(command=f"getprop {name}"))
+        labeled(label=name, value=asked(command=f"getprop {name}"))
         for name in PROPERTIES
     ]
     said.extend(
@@ -76,7 +76,7 @@ def dot_details(*, asked: Callable[..., str]) -> list[str]:
     said.extend(emmc_wear(asked=asked))
     window = asked(command="dmesg | head -1 | sed -e 's/^\\[ *//' -e 's/\\].*//'")
     held = asked(command="cut -d' ' -f1 /proc/uptime")
-    said.append(labelled(label="uptime", value=f"{held} s, dmesg from {window} s"))
+    said.append(labeled(label="uptime", value=f"{held} s, dmesg from {window} s"))
     return said
 
 
@@ -85,7 +85,7 @@ def emmc_wear(*, asked: Callable[..., str]) -> list[str]:
     held = (whole(marker=EXT_CSD_OK, said=read) or "").strip()
     if not EXT_CSD_HEX.fullmatch(held):
         return [
-            labelled(label="eMMC EXT_CSD", value="<unread>"),
+            labeled(label="eMMC EXT_CSD", value="<unread>"),
             *(
                 sysfs_row(asked=asked, label=f"eMMC {name}", where=f"/device/{name}")
                 for name in EMMC_WEAR_FIELDS
@@ -97,8 +97,8 @@ def emmc_wear(*, asked: Callable[..., str]) -> list[str]:
     unset = "" if revision >= WEAR_REVISION else ", a reserved byte before eMMC 5.0"
     pre_eol = ext_csd[EXT_CSD_PRE_EOL]
     rows = [
-        labelled(label="eMMC EXT_CSD rev", value=f"{revision} ({version})"),
-        labelled(
+        labeled(label="eMMC EXT_CSD rev", value=f"{revision} ({version})"),
+        labeled(
             label="eMMC pre-EOL",
             value=f"{pre_eol}: {PRE_EOL.get(pre_eol, 'reserved')}{unset}",
         ),
@@ -106,7 +106,7 @@ def emmc_wear(*, asked: Callable[..., str]) -> list[str]:
     for kind, index in EXT_CSD_LIFE.items():
         value = ext_csd[index]
         rows.append(
-            labelled(
+            labeled(
                 label=f"eMMC life type {kind}",
                 value=f"{value}: {life_used(value=value)}{unset}",
             )
@@ -114,7 +114,7 @@ def emmc_wear(*, asked: Callable[..., str]) -> list[str]:
     return rows
 
 
-def labelled(*, label: str, value: object) -> str:
+def labeled(*, label: str, value: object) -> str:
     return f"{label:<24} {value}"
 
 
@@ -230,7 +230,7 @@ def partition_rows(*, names: dict[str, str] | None, printed: str) -> list[str]:
 
 def sysfs_row(*, asked: Callable[..., str], label: str, where: str) -> str:
     path = f"/sys/block/{node_held(target=DISK)}{where}"
-    return labelled(
+    return labeled(
         label=label,
         value=asked(command=f"cat {path} 2>/dev/null || echo '<absent>'"),
     )

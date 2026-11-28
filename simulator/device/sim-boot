@@ -23,7 +23,7 @@ BOOT_LAYOUT = b"BRLYT"
 BOOT_RECOVERY = b"boot-recovery"
 BY_NAME = pathlib.Path("/dev/block/platform/mtk-msdc.0/by-name")
 DATA = pathlib.Path("/data")
-DATA_FLAVOURS = ("fire-os-5", "fire-os-6", "twrp-3.7.0")
+DATA_FLAVORS = ("fire-os-5", "fire-os-6", "twrp-3.7.0")
 DECOYS = {
     "lk_a": 1048576,
     "lk_b": 1048576,
@@ -36,7 +36,7 @@ DECOY_ROOM = "64m"
 DEVICES = pathlib.Path("/dev")
 DISK = pathlib.Path("/sim/disk")
 EMMC_BOOT = b"EMMC_BOOT"
-FLAVOURS = pathlib.Path("/sim/flavours")
+FLAVORS = pathlib.Path("/sim/flavors")
 FOLDERS = {
     pathlib.Path("/data/local/tmp"): (2000, 0o771),
     pathlib.Path("/sdcard"): (2000, 0o777),
@@ -225,13 +225,13 @@ def detach() -> None:
 
 def enter(*, spec: dict) -> None:
     values = dict(spec["props"])
-    if spec["flavour"] in DATA_FLAVOURS:
+    if spec["flavor"] in DATA_FLAVORS:
         mount_data()
     version = values.get("ro.build.version.name", "")
-    if spec["flavour"] == "fire-os-5" and version.startswith("Fire OS 5.5.5.4 "):
+    if spec["flavor"] == "fire-os-5" and version.startswith("Fire OS 5.5.5.4 "):
         values["com.amazon.csm2puffin.INIT"] = stage_setup()
         values["init.svc.csm2puffin"] = "stopped"
-    if spec["flavour"] == "fire-os-6" and version.rpartition("/")[2].rstrip(
+    if spec["flavor"] == "fire-os-6" and version.rpartition("/")[2].rstrip(
         ")"
     ).startswith(MIGRATING_BUILDS):
         values["com.amazon.csm2puffin.INIT"] = migrate_setup()
@@ -242,7 +242,7 @@ def enter(*, spec: dict) -> None:
     )
     props.chmod(0o666)
     shutil.rmtree(PATH, ignore_errors=True)
-    shutil.copytree(FLAVOURS / spec["flavour"], PATH, symlinks=True)
+    shutil.copytree(FLAVORS / spec["flavor"], PATH, symlinks=True)
     if spec["props"].get("sim.su") == "1":
         (PATH / "su").symlink_to("/opt/dot/su")
     for folder, (group, mode) in FOLDERS.items():

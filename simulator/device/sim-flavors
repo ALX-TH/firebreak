@@ -3,9 +3,9 @@ set -e
 busybox=$(/opt/dot/busybox --list)
 toybox=$(/opt/dot/toybox)
 for manifest in /sim/manifests/*; do
-    flavour=/sim/flavours/${manifest##*/}
-    mkdir -p "$flavour"
-    : > "$flavour.missing"
+    flavor=/sim/flavors/${manifest##*/}
+    mkdir -p "$flavor"
+    : > "$flavor.missing"
     while read -r path names; do
         for name in $names; do
             case $path in
@@ -15,9 +15,9 @@ for manifest in /sim/manifests/*; do
                 *) provided=$name ;;
             esac
             if printf '%s\n' $provided | grep -qxF -- "$name"; then
-                ln -s "$path" "$flavour/$name"
+                ln -s "$path" "$flavor/$name"
             else
-                echo "$name" >> "$flavour.missing"
+                echo "$name" >> "$flavor.missing"
             fi
         done
     done < "$manifest"

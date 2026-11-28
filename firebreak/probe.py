@@ -33,7 +33,7 @@ def probe() -> State:  # ruff: ignore[complex-structure, too-many-return-stateme
         unlock = getvar(name="unlock_status").lower()
         if unlock == "false":
             little_kernel = getvar(name="lk_build_desc")
-            found = recognised(
+            found = recognized(
                 ask=lambda chain: chain.fastboot(
                     little_kernel=little_kernel, unlocked=False
                 )
@@ -44,7 +44,7 @@ def probe() -> State:  # ruff: ignore[complex-structure, too-many-return-stateme
         little_kernel = getvar(name="lk_build_desc")
         if not little_kernel:
             return State.STARTING
-        found = recognised(
+        found = recognized(
             ask=lambda chain: chain.fastboot(little_kernel=little_kernel, unlocked=True)
         )
         return State.UNLOCKED_FASTBOOT if found is None else found
@@ -60,7 +60,7 @@ def probe() -> State:  # ruff: ignore[complex-structure, too-many-return-stateme
             return State.STARTING
         if "mtp" not in adb_shell(command="getprop sys.usb.config", timeout=30):
             return State.STARTING
-        found = recognised(
+        found = recognized(
             ask=lambda chain: chain.twrp(little_kernel=little_kernel, version=version)
         )
         if found is not None:
@@ -108,14 +108,14 @@ def read_recovery(*, size: int) -> bytes:
     ).stdout
 
 
-def recognised(*, ask: Callable[[FireOs5Chain], State | None]) -> State | None:
+def recognized(*, ask: Callable[[FireOs5Chain], State | None]) -> State | None:
     return next(
         (found for chain in chains() if (found := ask(chain)) is not None), None
     )
 
 
 def rooted() -> State:
-    found = recognised(ask=lambda chain: chain.booted(read=read_recovery))
+    found = recognized(ask=lambda chain: chain.booted(read=read_recovery))
     return State.ROOTED if found is None else found
 
 

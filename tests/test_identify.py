@@ -683,8 +683,8 @@ def test_the_report_lines_name_the_device_and_its_usb_devices(
     if not usb:
         device = "not known, by its USB product nothing"
     assert identify.identity_lines() == [
-        identify.labelled(label="device", value=device),
-        *([identify.labelled(label="usb", value=AEOBC)] if usb else []),
+        identify.labeled(label="device", value=device),
+        *([identify.labeled(label="usb", value=AEOBC)] if usb else []),
     ]
 
 

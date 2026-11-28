@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 CHUNK = 1 << 20
-SIGNALLED = 128
+SIGNALED = 128
 
 
 def main() -> int:
@@ -50,7 +50,7 @@ def main() -> int:
     status = process.wait()
     with contextlib.suppress(OSError):
         os.write(1, f"{marker} {received} {digest.hexdigest()}\n".encode())
-    return SIGNALLED - status if status < 0 else status
+    return SIGNALED - status if status < 0 else status
 
 
 sys.exit(main())

@@ -324,11 +324,11 @@ def boot(*, into: str, state: dict) -> None:
     if outcome["mode"] == "recovery":
         later = {key: props.pop(key) for key in MTP_PROPS}
         props["sys.usb.config"] = "adb"
-    if "flavour" in outcome:
+    if "flavor" in outcome:
         sim_boot(
             action="enter",
             spec={
-                "flavour": outcome["flavour"],
+                "flavor": outcome["flavor"],
                 "props": props,
                 "twrp": outcome.get("twrp"),
                 "uid": outcome["uid"],
@@ -549,7 +549,7 @@ def decide(*, facts: dict, into: str, state: dict) -> dict:  # ruff: ignore[comp
         if twrp is None:
             return {**none, "why": "recovery holds no TWRP this simulator knows"}
         return {
-            "flavour": "twrp-3.2.3" if twrp == "v1" else "twrp-3.7.0",
+            "flavor": "twrp-3.2.3" if twrp == "v1" else "twrp-3.7.0",
             "lk": lk,
             "mode": "recovery",
             "props": {
@@ -573,7 +573,7 @@ def decide(*, facts: dict, into: str, state: dict) -> dict:  # ruff: ignore[comp
         if "if true; then" not in system.get("flags", ""):
             return {**none, "why": "Fire OS 5 booted with adb off"}
         return {
-            "flavour": "fire-os-5",
+            "flavor": "fire-os-5",
             "lk": lk,
             "mode": "device",
             "props": {
@@ -597,7 +597,7 @@ def decide(*, facts: dict, into: str, state: dict) -> dict:  # ruff: ignore[comp
             return {**none, "why": "amonet v1.1.0's LK does not boot Fire OS 6"}
         if lk == "v2" and facts.get(f"root_adb_{slot}"):
             return {
-                "flavour": "fire-os-6",
+                "flavor": "fire-os-6",
                 "lk": lk,
                 "mode": "device",
                 "props": {
@@ -652,7 +652,7 @@ def decide_kamakiri(*, facts: dict, into: str, lk: str, state: dict) -> dict:  #
         return {
             "consumed": "misc" if recovering else None,
             "consumed_bytes": BOOTONCE_BYTES,
-            "flavour": "twrp-3.7.0",
+            "flavor": "twrp-3.7.0",
             "lk": lk,
             "mode": "recovery",
             "props": {
@@ -671,7 +671,7 @@ def decide_kamakiri(*, facts: dict, into: str, lk: str, state: dict) -> dict:  #
         return {**none, "why": f"system_{slot} holds no OS this simulator knows"}
     if facts.get(f"root_adb_{slot}"):
         return {
-            "flavour": "fire-os-6",
+            "flavor": "fire-os-6",
             "lk": lk,
             "mode": "device",
             "props": {

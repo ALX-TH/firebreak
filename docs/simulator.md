@@ -261,7 +261,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   5's is `/system/bin` of the image that the Fire OS 5 routes write
   (`system-6ababc517529`). Fire OS 6's is `/system/bin` of stock 8146.
 - Every `/sbin` name that a TWRP list leaves out is in
-  `/sim/flavours/*.missing`, as is every name that a Fire OS list maps to
+  `/sim/flavors/*.missing`, as is every name that a Fire OS list maps to
   toolbox or toybox and the simulator does not have. Other Fire OS programs
   that no tool calls, such as `am`, `logcat` and `svc`, are not listed.
 - Fire OS 5 has no toybox. Its `/system/bin/busybox` is BusyBox v1.22.1,
@@ -297,7 +297,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   does, and exits 0.
 
 - Names that a ramdisk links but the simulator's build lacks are left out.
-  The image lists them in `/sim/flavours/*.missing`: mostly SELinux commands,
+  The image lists them in `/sim/flavors/*.missing`: mostly SELinux commands,
   `test` and `[` outside the shell, `tar`, `diff`, `stty` and the SHA-2 sums.
 - toybox 0.7.6's `gunzip` passes input with no gzip magic through, as `cat`
   does, and exits 0. A stream cut short exits 1 with `gzclose: Illegal

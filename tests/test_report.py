@@ -58,12 +58,12 @@ def test_dot_details_labels_each_answer() -> None:
     fields = len(report.PROPERTIES) + len(report.EMMC_FIELDS)
     wear = 1 + len(report.EMMC_WEAR_FIELDS)
     assert len(said) == fields + len(report.EMMC_BOOT_AREAS) + wear + 1
-    assert said[0] == report.labelled(label="ro.product.device", value="x")
+    assert said[0] == report.labeled(label="ro.product.device", value="x")
     assert said[len(report.PROPERTIES)].startswith("eMMC name")
-    assert said[fields] == report.labelled(label="eMMC boot0 sectors", value="x")
-    assert said[-1 - wear] == report.labelled(label="eMMC EXT_CSD", value="<unread>")
-    assert said[-2] == report.labelled(label="eMMC pre_eol_info", value="x")
-    assert said[-1] == report.labelled(label="uptime", value="uptime s, dmesg from x s")
+    assert said[fields] == report.labeled(label="eMMC boot0 sectors", value="x")
+    assert said[-1 - wear] == report.labeled(label="eMMC EXT_CSD", value="<unread>")
+    assert said[-2] == report.labeled(label="eMMC pre_eol_info", value="x")
+    assert said[-1] == report.labeled(label="uptime", value="uptime s, dmesg from x s")
 
 
 def test_emmc_wear_decodes_an_emmc_5_0_card() -> None:
@@ -71,12 +71,12 @@ def test_emmc_wear_decodes_an_emmc_5_0_card() -> None:
         asked=lambda **_: ext_csd(life=(1, 11), pre_eol=1, revision=7)
     )
     assert said == [
-        report.labelled(label="eMMC EXT_CSD rev", value="7 (eMMC 5.0 or 5.01)"),
-        report.labelled(label="eMMC pre-EOL", value="1: normal"),
-        report.labelled(
+        report.labeled(label="eMMC EXT_CSD rev", value="7 (eMMC 5.0 or 5.01)"),
+        report.labeled(label="eMMC pre-EOL", value="1: normal"),
+        report.labeled(
             label="eMMC life type A", value="1: 0-10% of its rated life used"
         ),
-        report.labelled(label="eMMC life type B", value="11: past its rated life"),
+        report.labeled(label="eMMC life type B", value="11: past its rated life"),
     ]
 
 
@@ -86,13 +86,13 @@ def test_emmc_wear_marks_an_older_card_s_bytes_as_reserved() -> None:
     )
     unset = ", a reserved byte before eMMC 5.0"
     assert said == [
-        report.labelled(label="eMMC EXT_CSD rev", value="6 (eMMC 4.5 or 4.51)"),
-        report.labelled(label="eMMC pre-EOL", value=f"4: reserved{unset}"),
-        report.labelled(
+        report.labeled(label="eMMC EXT_CSD rev", value="6 (eMMC 4.5 or 4.51)"),
+        report.labeled(label="eMMC pre-EOL", value=f"4: reserved{unset}"),
+        report.labeled(
             label="eMMC life type A",
             value=f"8: 70-80% of its rated life used{unset}",
         ),
-        report.labelled(label="eMMC life type B", value=f"12: reserved{unset}"),
+        report.labeled(label="eMMC life type B", value=f"12: reserved{unset}"),
     ]
 
 
@@ -100,20 +100,20 @@ def test_emmc_wear_says_nothing_from_a_cut_read() -> None:
     whole = ext_csd(life=(0, 0), pre_eol=0, revision=9)
     for said in (whole[:600], whole.replace(report.EXT_CSD_OK, ""), "<nothing>"):
         assert report.emmc_wear(asked=lambda _said=said, **_: _said) == [
-            report.labelled(label="eMMC EXT_CSD", value="<unread>"),
-            report.labelled(label="eMMC life_time", value=said),
-            report.labelled(label="eMMC pre_eol_info", value=said),
+            report.labeled(label="eMMC EXT_CSD", value="<unread>"),
+            report.labeled(label="eMMC life_time", value=said),
+            report.labeled(label="eMMC pre_eol_info", value=said),
         ]
     assert report.emmc_wear(asked=lambda **_: whole) == [
-        report.labelled(label="eMMC EXT_CSD rev", value="9 (unknown)"),
-        report.labelled(label="eMMC pre-EOL", value="0: not defined"),
-        report.labelled(label="eMMC life type A", value="0: not defined"),
-        report.labelled(label="eMMC life type B", value="0: not defined"),
+        report.labeled(label="eMMC EXT_CSD rev", value="9 (unknown)"),
+        report.labeled(label="eMMC pre-EOL", value="0: not defined"),
+        report.labeled(label="eMMC life type A", value="0: not defined"),
+        report.labeled(label="eMMC life type B", value="0: not defined"),
     ]
 
 
-def test_labelled_pads_the_label() -> None:
-    assert report.labelled(label="adb", value=1) == "adb" + " " * 22 + "1"
+def test_labeled_pads_the_label() -> None:
+    assert report.labeled(label="adb", value=1) == "adb" + " " * 22 + "1"
 
 
 def test_masked_hides_guids_and_the_serial(*, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -21,7 +21,7 @@ from firebreak.host import (
     usb_serial,
 )
 from firebreak.mediatek.usbdl import MEDIATEK_VENDOR_ID, ProductId
-from firebreak.report import labelled, whole
+from firebreak.report import labeled, whole
 from firebreak.states import State
 from firebreak.ui import SESSION, FatalError, asked_for, status, warn
 
@@ -239,8 +239,8 @@ def identity_lines() -> list[str]:
         SESSION.device = identity.device
         SESSION.named = identity.device.title
     title = identity.device.title if identity.device else "not known"
-    return [labelled(label="device", value=f"{title}, by its {identity.how}")] + [
-        labelled(label="usb", value=usb) for usb in found
+    return [labeled(label="device", value=f"{title}, by its {identity.how}")] + [
+        labeled(label="usb", value=usb) for usb in found
     ]
 
 

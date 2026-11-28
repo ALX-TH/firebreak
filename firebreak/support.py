@@ -27,7 +27,7 @@ from firebreak.report import (
     LISTING_OK,
     PARTITIONS_OK,
     dot_details,
-    labelled,
+    labeled,
     left_in_recovery,
     masked,
     mmc_said,
@@ -251,7 +251,7 @@ def into_recovery(*, line: Callable[[str, object], None]) -> bool:  # ruff: igno
 
 
 def line(label: str, value: object) -> None:
-    show(text=labelled(label=label, value=value))
+    show(text=labeled(label=label, value=value))
 
 
 def reachable() -> State | None:

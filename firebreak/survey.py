@@ -16,7 +16,7 @@ import zlib
 from firebreak import vega
 from firebreak.android import ota
 from firebreak.cache import CACHE, digest
-from firebreak.report import labelled
+from firebreak.report import labeled
 from firebreak.ui import FatalError, show, warn
 
 BL_FIRST = 0xF000
@@ -423,27 +423,27 @@ def survey(*, update: pathlib.Path) -> None:
             raise FatalError(message=f"could not be read: {error!r}") from error
     tees = tee_names(names=frozenset(found))
     tee = found.get(tees[0])
-    show(text=labelled(label="OTA", value=update.name))
+    show(text=labeled(label="OTA", value=update.name))
     name = properties.get("ro.build.version.name", "<unnamed>")
     device = codename(name=properties.get("ro.product.device", "<unknown>"))
     model = properties.get("ro.product.model", "<unknown>")
-    show(text=labelled(label="build", value=name))
-    show(text=labelled(label="device", value=device))
-    show(text=labelled(label="model", value=model))
+    show(text=labeled(label="build", value=name))
+    show(text=labeled(label="device", value=device))
+    show(text=labeled(label="model", value=model))
     if "preloader" in found:
         show(
-            text=labelled(
+            text=labeled(
                 label="lk_build_desc", value=build_description(data=found["lk"].data)
             )
         )
         show(
-            text=labelled(
+            text=labeled(
                 label="pl_build_desc",
                 value=build_description(data=found["preloader"].data),
             )
         )
         show(
-            text=labelled(
+            text=labeled(
                 label="anti-rollback",
                 value=", ".join(
                     f"{label} {version_text(version=version)}"
@@ -460,7 +460,7 @@ def survey(*, update: pathlib.Path) -> None:
             held = tees[0] if stamped == "tee" else stamped
             if held in found:
                 show(
-                    text=labelled(
+                    text=labeled(
                         label=stamped + "_build_time",
                         value=fit_build_time(data=found[held].data),
                     )
@@ -468,7 +468,7 @@ def survey(*, update: pathlib.Path) -> None:
     if tee is not None:
         tee_md5 = hashlib.md5(tee.data, usedforsecurity=False).hexdigest()
         show(
-            text=labelled(
+            text=labeled(
                 label="TEE",
                 value=f"{tee.size} bytes, md5 {tee_md5}, sha256 {tee.sha256}",
             )
@@ -522,10 +522,10 @@ def vega_survey(*, update: pathlib.Path) -> None:
         raise FatalError(message="the .swu does not describe " + ", ".join(undescribed))
     build = manifest.version or "<unknown>"
     when = stamp_time(stamp=manifest.stamp)
-    show(text=labelled(label="OTA", value=update.name))
-    show(text=labelled(label="build", value=build))
-    show(text=labelled(label="build_time", value=when))
-    show(text=labelled(label="device", value=manifest.device))
+    show(text=labeled(label="OTA", value=update.name))
+    show(text=labeled(label="build", value=build))
+    show(text=labeled(label="build_time", value=when))
+    show(text=labeled(label="device", value=manifest.device))
     show(text="\n" + CSV_HEADER)
     for image in manifest.images:
         show(

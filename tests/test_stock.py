@@ -394,7 +394,7 @@ def test_the_stock_stage_builds_its_images_from_the_dot(
     assert "Starting now." in out
 
 
-def test_the_stock_stage_can_be_cancelled_in_its_countdown(
+def test_the_stock_stage_can_be_canceled_in_its_countdown(
     *, monkeypatch: pytest.MonkeyPatch, twrp: list[dict[str, object]]
 ) -> None:
     slept: list[float] = []

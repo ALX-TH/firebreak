@@ -272,18 +272,18 @@ def test_a_report_names_the_firebreak_version(
 ) -> None:
     monkeypatch.setattr(name="into_recovery", target=support, value=lambda **_: False)
     support.report()
-    assert support.labelled(label="firebreak version", value=support.__version__) in (
+    assert support.labeled(label="firebreak version", value=support.__version__) in (
         shown
     )
     device = "Echo (2nd Generation), by its USB product 'AEORD'"
     assert (
-        support.labelled(label="device", value=device)
+        support.labeled(label="device", value=device)
         + "\n"
-        + support.labelled(label="usb", value=USB[0])
+        + support.labeled(label="usb", value=USB[0])
     ) in shown
     assert not any("Keyboard" in text for text in shown)
     for tool in ("adb", "fastboot"):
-        assert support.labelled(label=tool, value="Android Debug Bridge 1.0.41") in (
+        assert support.labeled(label=tool, value="Android Debug Bridge 1.0.41") in (
             shown
         )
     assert shown[-1] == "The report stops with what is above."
