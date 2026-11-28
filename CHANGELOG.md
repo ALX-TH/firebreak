@@ -356,7 +356,7 @@ This project adheres to [Semantic Versioning](https://semver.org).
   the Echo Dot (2nd Generation), which added the `COMPUTER` wake word.
   `5.5.0.3` is still the first, build 1969.
 - An Echo Dot (3rd Generation) on 4655's LK, `0db8914-20221005_072344`, is
-  recognised.
+  recognized.
 
 ### Changed
 
@@ -550,7 +550,7 @@ This project adheres to [Semantic Versioning](https://semver.org).
   its TEE and its recovery, in place of saying it erases everything. On a
   radar it kept userdata; no other device has been read.
 - A waiting line and the restore's `Starting now.` end at their last word on
-  a terminal that shows colour, in place of trailing spaces.
+  a terminal that shows color, in place of trailing spaces.
 - `survey` reads an OTA whose payload names two TEE partitions, where it
   refused such an OTA with `the OTA has no tee image`. Every Echo Dot
   (3rd Generation) OTA names `tee1` and `tee2` and writes the same image to

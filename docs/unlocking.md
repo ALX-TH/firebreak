@@ -7,7 +7,7 @@ for the default, `unlock fireos6`; [Targets](#targets) has the
 others, and [Back to stock](#back-to-stock-the-stock-target) the `stock` target.
 [Each device](#each-device) holds what is true of one device alone.
 
-| state | how it is recognised | what the run does |
+| state | how it is recognized | what the run does |
 | --- | --- | --- |
 | stock-booted | `adb get-state` says `unauthorized`, or Fire OS 6 without root | prints the fastboot gesture, and the + gesture for a Dot already on amonet v2.0.0 |
 | stock-fastboot | `unlock_status` is `false`, and `lk_build_desc` is none of the two below | the device's fastbrick |
@@ -512,7 +512,7 @@ others, and [Back to stock](#back-to-stock-the-stock-target) the `stock` target.
   from R60, and C52 sits on its VCC. Grounding any of the three breaks the
   preloader's read, which is all the short needs; grounding C52 shorts the
   eMMC's supply instead, which is why both devices' gestures exclude it.
-  Labelled on biscuit's board, `30-002148 REV 01`, in Moran and Hyde's
+  Labeled on biscuit's board, `30-002148 REV 01`, in Moran and Hyde's
   [OSDFCon 2017 slides](https://www.osdfcon.org/presentations/2017/Moran_Hyde-Alexa-are-you-skynet.pdf),
   slide 25. No source labels radar's row.
 - The short does not apply to a donut, and `short` refuses one. Its action
@@ -1526,7 +1526,7 @@ unlock's, not the stock bytes.
   sends that message as the `FAIL` reason. The copy does not check length, so
   a message longer than the string it replaces overruns it. On a mismatch the
   payload formats `Expected %s` and `Actual %s` and passes them to the
-  function that sets the LED ring's colour, which does not use them. So no
+  function that sets the LED ring's color, which does not use them. So no
   route sends the device type to the host. This is read by disassembly of
   biscuit's v2.0.1 `fastbrick.img`, 2026-11-08. The payload region of
   `fastbrick-20221007.img` is byte for byte the same.
@@ -1788,7 +1788,7 @@ unlock's, not the stock bytes.
 - TWRP's adbd is not locked, so another computer gets in through the gesture
   and TWRP, and its install replaces the key.
 - Measured on a donut, 2026-11-11, on 8349 and on 1895: `ro.adb.secure` 1,
-  `/adb_keys` equal to the Mac's key and labelled `adb_keys_file`. The Mac
+  `/adb_keys` equal to the Mac's key and labeled `adb_keys_file`. The Mac
   got a root shell over USB and Wi-Fi; a second adb server with a new key
   got `offline`.
 - Fire OS 6 has no Android framework: `/system` has no `framework` directory
@@ -2617,7 +2617,7 @@ either amonet v1.1.0 TWRP, and amonet v1.1.0's from v2.0.0's TWRP.
   its installer writes both, and so does the fastbrick, measured on a Dot read
   the moment its TWRP came up from stock. Every cached stock LK is 241664 or
   245760 bytes on Fire OS 6, and 360448 or 364544 on Fire OS 5, against amonet's
-  359744 and 372368, so none can match. The check is defence in
+  359744 and 372368, so none can match. The check is defense in
   depth, not a fix for a reachable failure.
 - The probe waits for `mtp` on every TWRP, not only amonet v1.1.0's. adb
   answers first, and the switch to `mtp,adb` re-enumerates USB, so a stage
@@ -3656,7 +3656,7 @@ went, each for a reason worth keeping:
   holding, which the gesture had just said, and the progress line `waiting for
   the bootrom` appears directly below it. `waiting_line` returns an empty
   string there and the route prints nothing, where amonet's devices keep
-  theirs: it names the ring colours, which is a reading nothing else carries.
+  theirs: it names the ring colors, which is a reading nothing else carries.
 - `This Echo is in amonet's fastboot` on an Echo whose fastboot is not
   amonet's. `exploit_name` reads `kamakiri` for a device in `KAMAKIRI_UNLOCKS`
   and `amonet` for the rest, matching the step label beside it. The fastboot
@@ -3720,7 +3720,7 @@ which is biscuit's route: there a stock Echo's unlock starts in its own
 fastboot. A kamakiri unlock starts in the bootrom and never visits fastboot,
 so both prompts now read `short_gesture` for any device in `KAMAKIRI_UNLOCKS`,
 and the line they wait on names the bootrom and says to keep holding. The
-colour is left out because no reading on a donut says what its ring does
+color is left out because no reading on a donut says what its ring does
 there.
 
 A stock donut can land in fastboot from the hold. On 2026-11-04, from a donut

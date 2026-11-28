@@ -353,7 +353,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   `/data/ace/kvstorage/map.db`, delete `original` and `migrated`, and set
   `MIGRATION_PUFFIN_FINISH`. With an empty one they set
   `MIGRATION_PUFFIN_FAIL`, and the rollback that follows on an Echo is not
-  modelled. A 4315 without root adb is not entered, so it moves nothing.
+  modeled. A 4315 without root adb is not entered, so it moves nothing.
 - The build comes from `build.prop` at the root of `system_X`, where Fire
   OS 5 keeps it, or from `system/build.prop`, where Fire OS 6's
   system-as-root image keeps it.
@@ -366,7 +366,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   reads a slot it cannot mount as one it could not block, so an unformatted
   `system_b` stops that run.
 
-## What is modelled
+## What is modeled
 
 - `adb`, `fastboot`, `getprop`, `setprop`, `su`, `id` under Fire OS, `bcbtool`,
   `pm`, `dumpsys`, `getenforce` and `reboot` are stubs. `twrp install` writes a
@@ -384,7 +384,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - Not as Magisk: glibc's `getopt_long`, where Magisk has bionic's; names
   other than `root`, `system` and `shell` read as a number, where bionic
   knows every Android id; and `-s`, `-l`, `-p` and `-M` change nothing. Its
-  own PTY, which Magisk opens when stdin is a terminal, is not modelled. It
+  own PTY, which Magisk opens when stdin is a terminal, is not modeled. It
   exits with the command's status.
 - Under uid 2000, `setprop` sets only `debug.*`, `log.*`,
   `service.adb.root`, `service.adb.tcp.port` and `sys.powerctl`, which AOSP
@@ -395,7 +395,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   reboot. It returns at once, where 5.1's waits for the reboot.
 - `/sdcard` and `/data/local/tmp` are container folders. They have no size
   limit, and a format of `userdata` does not empty them. `/sdcard` is `0777`:
-  its FUSE modes are not modelled.
+  its FUSE modes are not modeled.
 - boot0 holds a preloader when it starts `EMMC_BOOT` and holds `BRLYT` at
   0x200. Otherwise the Dot boots into the bootrom. So amonet v1.1.0's
   `EMMC_BOOT` and zeros, and firebreak's zeros, both reach it. Nothing else in
@@ -453,7 +453,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - `/tmp/ota-decoy` is a 64 MiB tmpfs, so a `dd` with no `count` there stops.
 - bboe2 also points `boot_a` and `boot_b` at `boot_a_x` and `boot_b_x` when
   they exist, and keeps amonet's as `boot_X_amonet`.
-- Not modelled: `/dev/block/other-lk`, `other-system` and `other-boot`,
+- Not modeled: `/dev/block/other-lk`, `other-system` and `other-boot`,
   `/dev/block/current-boot` and `current-system`, `/dev/block/bootdevice`,
   `/dev/block/by-name` and `/dev/block/platform/bootdevice`. A command that
   names one finds nothing.
@@ -509,7 +509,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   whole, so a failed pull leaves an existing file alone, as adb does. Any
   failure to read reads as a missing source. A Dot that restarts during the
   copy cuts it, as `push` is cut, and leaves no partial file.
-- 3.2.3's `__bionic_open_tzdata` lines are not modelled. Nor is what `-x`
+- 3.2.3's `__bionic_open_tzdata` lines are not modeled. Nor is what `-x`
   makes a protocol `adbd` do.
 
 ### fastboot
@@ -616,7 +616,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - `0x5000` reads any address at any length. Whether the real payload bounds
   either is not known.
 - The `0x3000` reboot hands the Dot back to the boot rules, 3 s later.
-- The port is not modelled: the short, the watchdog and USB packet sizes do
+- The port is not modeled: the short, the watchdog and USB packet sizes do
   not exist here, and the preloader offers no `0e8d:2000` serial port.
 - `ports.py` also replaces `firebreak.identify.usb_devices`, so a run never
   sees the host's own USB devices. It lists the simulated Dot as `AEOBC`

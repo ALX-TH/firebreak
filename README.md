@@ -326,13 +326,13 @@ firebreak automates work that other people did first.
   two of firebreak's bootrom addresses.
 - [ftvdb](https://ftvdb.com/) keeps an archive of Fire OS builds.
 
-## Licence
+## License
 
-firebreak uses the BSD 2-Clause licence, in [LICENSE.txt][licence]. This
+firebreak uses the BSD 2-Clause license, in [LICENSE.txt][license]. This
 repository contains no Amazon code, and firebreak is not affiliated with,
 endorsed by, or supported by Amazon.
 
-[licence]: https://github.com/bboe/firebreak/blob/main/LICENSE.txt
+[license]: https://github.com/bboe/firebreak/blob/main/LICENSE.txt
 [measurements]: https://github.com/bboe/firebreak/blob/main/docs/measurements.md
 [troubleshooting]: https://github.com/bboe/firebreak/blob/main/docs/troubleshooting.md
 [troubleshooting-windows]: https://github.com/bboe/firebreak/blob/main/docs/troubleshooting.md#windows

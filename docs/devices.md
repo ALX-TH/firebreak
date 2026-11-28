@@ -1659,7 +1659,7 @@ image a bishop OTA does not carry.
   `images/bootloader_prod`, 34603008 bytes each, so none of the MediaTek
   reading applies and `survey` prints the build, the device and the model,
   then the hashes.
-- Each bootloader image is a FAT16 volume labelled `ANDROIDIA`, made by
+- Each bootloader image is a FAT16 volume labeled `ANDROIDIA`, made by
   `mkfs.fat`, holding three files: `\EFI\BOOT\BOOTX64.EFI` of about 18 MiB,
   a `BIOSUPDATE.FV` of about 8 MiB, and a 33-byte `MANIFEST.TXT` that reads
   `Android-IA=\EFI\BOOT\bootx64.efi` in every image here, knight's included.
