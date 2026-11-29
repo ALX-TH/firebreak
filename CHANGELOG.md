@@ -4,6 +4,12 @@ This project adheres to [Semantic Versioning](https://semver.org).
 
 ## Unreleased
 
+### Changed
+
+- The `brotli` extra installs Brotli 1.2.1, which publishes wheels for Python
+  3.14. Brotli 1.1.0 had none, so on Python 3.14 the extra was built from
+  source and needed a C compiler.
+
 ### Fixed
 
 - On Linux, a run under `sg plugdev -c`, the command firebreak itself prints
