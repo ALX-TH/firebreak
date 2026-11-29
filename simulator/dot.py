@@ -6,6 +6,7 @@ python3 simulator/dot.py create [--cache DIR] [--device biscuit|donut|radar]
     [--start fastboot|no-light|stock-booted|twrp] [--stock BUILD]
 python3 simulator/dot.py plug
 python3 simulator/dot.py cycle
+python3 simulator/dot.py gesture
 python3 simulator/dot.py unplug
 python3 simulator/dot.py status
 python3 simulator/dot.py snapshot
@@ -964,6 +965,12 @@ def flash(*, image: str, part: str, sparse: int | None, state: dict) -> int:
     return 0
 
 
+def gesture() -> None:
+    halt()
+    record(entry={"event": "gesture"})
+    request_reboot(into="bootloader")
+
+
 def halt() -> None:
     if not STATE.exists():
         return
@@ -1154,6 +1161,7 @@ def main() -> int:
     made.add_argument("--stock", default=DEFAULT_STOCK)
     commands.add_parser("cycle")
     commands.add_parser("destroy")
+    commands.add_parser("gesture")
     commands.add_parser("halt")
     commands.add_parser("plug")
     commands.add_parser("register")
@@ -1744,6 +1752,7 @@ def unplug() -> None:
 POWER = {
     "cycle": cycle,
     "destroy": destroy,
+    "gesture": gesture,
     "halt": halt,
     "plug": plug,
     "register": register,

@@ -109,9 +109,11 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   real Dot that shows no light would be shorted as it is plugged in.
 - `START=stock-booted` starts the stock Fire OS it was created with. Nothing
   there answers adb, so a command that needs a reboot asks for the button
-  gesture and waits: the simulator performs no gesture, which is the one entry
-  the grid below can only check as far as the question. `bootrom` refuses that
-  state outright, which it does check.
+  gesture and waits. `dot.py gesture` performs it: the Dot leaves its stock
+  boot and comes back in fastboot, as the button gesture does on hardware.
+  The grid below runs it once firebreak asks, so those runs end by themselves
+  and not at their timeout. `bootrom` refuses that state outright, which it
+  does check.
 - `START=fireos5` makes the Dot in stock fastboot and runs `unlock fireos5`
   on it, into `OUT.fireos5.log`. Then `dot.py register` writes a MAP
   database and a `wpa_supplicant.conf` into `userdata`, as setup does, and

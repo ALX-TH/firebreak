@@ -15,7 +15,10 @@ if TYPE_CHECKING:
 
 DEVICES = ("biscuit", "donut", "radar")
 HERE = pathlib.Path(__file__).resolve().parent.parent
-PLUG_PROMPT = re.compile(r"test point and plug it in|start it in its bootrom")
+PROMPTS = {
+    re.compile(r"Start the .*'s fastboot\."): "gesture",
+    re.compile(r"test point and plug it in|start it in its bootrom"): "plug",
+}
 TIMED_OUT = 124
 VERDICT = re.compile(r"(✅ The|ERROR:|Start the|Short the).*")
 WORK = pathlib.Path(
@@ -35,6 +38,24 @@ def simulated() -> Iterator[None]:
     dot("destroy")
     yield
     dot("destroy")
+
+
+def answer_when_asked(*, log: pathlib.Path, stop: threading.Event) -> threading.Thread:
+    def watch() -> None:
+        while not stop.wait(timeout=0.2):
+            said = log.read_text(encoding="utf-8") if log.is_file() else ""
+            for prompt, action in PROMPTS.items():
+                if prompt.search(said):
+                    subprocess.run(
+                        [str(WORK / "venv/bin/python"), str(HERE / "dot.py"), action],
+                        capture_output=True,
+                        check=False,
+                    )
+                    return
+
+    thread = threading.Thread(daemon=True, target=watch)
+    thread.start()
+    return thread
 
 
 def dot(*arguments: str) -> subprocess.CompletedProcess[str]:
@@ -79,22 +100,6 @@ def firebreak(*, arguments: list[str], log: pathlib.Path, seconds: int) -> str:
         if ran.returncode == TIMED_OUT:
             output.write(f"\n(stopped after {seconds} s)\n")
     return log.read_text(encoding="utf-8")
-
-
-def plug_when_asked(*, log: pathlib.Path, stop: threading.Event) -> threading.Thread:
-    def watch() -> None:
-        while not stop.wait(timeout=0.2):
-            if log.is_file() and PLUG_PROMPT.search(log.read_text(encoding="utf-8")):
-                subprocess.run(
-                    [str(WORK / "venv/bin/python"), str(HERE / "dot.py"), "plug"],
-                    capture_output=True,
-                    check=False,
-                )
-                return
-
-    thread = threading.Thread(daemon=True, target=watch)
-    thread.start()
-    return thread
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

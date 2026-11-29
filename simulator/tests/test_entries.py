@@ -5,7 +5,7 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import dot, firebreak, plug_when_asked, verdict
+from conftest import answer_when_asked, dot, firebreak, verdict
 
 if TYPE_CHECKING:
     import pathlib
@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 A = "is in unlocked fastboot."
 AH = "already waits in its bootrom."
 CYCLE = "waits in its bootrom, and nothing here restarts it"
-D_GESTURE = "Start the Echo Dot (3rd Generation)'s fastboot"
-GESTURE = "Start the Echo Dot (2nd Generation)'s fastboot"
 H = "waits in its bootrom."
 LOCKED = "is locked, so reaching a TWRP unlocks it"
 NOT_AMONET = "Echo Dot (3rd Generation), which amonet does not unlock"
@@ -36,7 +34,6 @@ class Case:
     first: str
     second: str
     prep: tuple[str, ...] = ()
-    seconds: int = 600
 
 
 CASES = (
@@ -63,24 +60,8 @@ CASES = (
     Case(
         "brom-booted", "biscuit", "stock-booted", ("bootrom", "--force"), NO_WAY, NO_WAY
     ),
-    Case(
-        "fb-booted",
-        "biscuit",
-        "stock-booted",
-        ("fastboot",),
-        GESTURE,
-        GESTURE,
-        seconds=60,
-    ),
-    Case(
-        "twrp-booted",
-        "biscuit",
-        "stock-booted",
-        ("twrp",),
-        GESTURE,
-        GESTURE,
-        seconds=60,
-    ),
+    Case("fb-booted", "biscuit", "stock-booted", ("fastboot",), STOCK, STOCK),
+    Case("twrp-booted", "biscuit", "stock-booted", ("twrp",), LOCKED, LOCKED),
     Case("rb-twrp", "biscuit", "twrp", ("reboot",), RUNS, RUNS),
     Case("rb-stockfb", "biscuit", "fastboot", ("reboot",), RUNS, RUNS),
     Case("rb-amonetfb", "biscuit", "twrp", ("reboot",), RUNS, RUNS, prep=("fastboot",)),
@@ -113,15 +94,7 @@ CASES = (
         NOT_AMONET,
         NOT_AMONET,
     ),
-    Case(
-        "d-fb-booted",
-        "donut",
-        "stock-booted",
-        ("fastboot",),
-        D_GESTURE,
-        D_GESTURE,
-        seconds=60,
-    ),
+    Case("d-fb-booted", "donut", "stock-booted", ("fastboot",), STOCK, STOCK),
     Case("d-rb-twrp", "donut", "twrp", ("reboot",), RUNS, RUNS),
     Case("d-rb-stockfb", "donut", "fastboot", ("reboot",), RUNS, RUNS),
     Case("d-rb-booted", "donut", "stock-booted", ("reboot",), RUNS, RUNS),
@@ -151,18 +124,18 @@ def test_an_entry_command_says_where_it_left_the_echo_twice(
     assert created.returncode == 0, created.stdout + created.stderr
     first = tmp_path / "first.log"
     watcher = (
-        plug_when_asked(log=first, stop=plugger)
-        if case.start == "no-light" or case.device == "donut"
+        answer_when_asked(log=first, stop=plugger)
+        if case.start in {"no-light", "stock-booted"} or case.device == "donut"
         else None
     )
     if case.prep:
         firebreak(arguments=list(case.prep), log=tmp_path / "prep.log", seconds=600)
-    said = firebreak(arguments=list(case.command), log=first, seconds=case.seconds)
+    said = firebreak(arguments=list(case.command), log=first, seconds=600)
     assert case.first in said, verdict(said=said)
     if watcher is not None:
         plugger.set()
         watcher.join()
     said = firebreak(
-        arguments=list(case.command), log=tmp_path / "second.log", seconds=case.seconds
+        arguments=list(case.command), log=tmp_path / "second.log", seconds=600
     )
     assert case.second in said, verdict(said=said)
