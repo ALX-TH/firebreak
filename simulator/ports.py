@@ -5,7 +5,8 @@ firebreak.mediatek.libusb the bootrom's pseudo-terminal in place of a device,
 with its control transfers on a second one, and a trigger that needs no sudo.
 
 Run each process's clock FIREBREAK_SIM_SPEED times faster, except while a call
-to the simulated Dot or its eMMC runs.
+to the simulated Dot or its eMMC runs. firebreak.mediatek.usbdl's deadlines for
+the bootrom's answers count real time.
 
 Listing the ports also settles a reboot that is due, because firebreak polls
 only the ports while it waits for the bootrom, and nothing else would run the
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import termios
 import time
+import types
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -43,6 +45,7 @@ MODULES = (
     "firebreak.cache",
     "firebreak.identify",
     "firebreak.mediatek.libusb",
+    "firebreak.mediatek.usbdl",
     "serial.tools.list_ports",
 )
 NANOSECONDS = 1_000_000_000
@@ -173,6 +176,11 @@ class Loader(importlib.abc.Loader):
             module.usb_devices = usb_devices
         elif module.__name__ == "firebreak.mediatek.libusb":
             install_libusb(module=module)
+        elif module.__name__ == "firebreak.mediatek.usbdl":
+            module.time = types.SimpleNamespace(**{
+                **vars(time),
+                "monotonic": real_monotonic,
+            })
         else:
             module.comports = comports
 
@@ -351,6 +359,10 @@ def install_libusb(*, module: ModuleType) -> None:
     module.authorize = lambda: True
     module.open_bootrom = open_bootrom
     module.trigger = trigger
+
+
+def real_monotonic() -> float:
+    return REAL_MONOTONIC() / NANOSECONDS
 
 
 def running(*, pid: int) -> bool:

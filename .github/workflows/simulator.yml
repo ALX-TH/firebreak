@@ -29,35 +29,30 @@ jobs:
       - run: >-
           mkdir -p ~/.android && openssl genpkey -algorithm RSA
           -pkeyopt rsa_keygen_bits:2048 -out ~/.android/adbkey
-      - run: >-
+      - env:
+          FIREBREAK_SIM_BUILT: 1
+        run: >-
           sg plugdev -c 'uvx --with tox-uv==1.36.1 tox@4.64.9 -e simulator --
-          -k "${{ matrix.select }}" -v --basetemp=simulator-logs'
-      - run: uv run --python 3.12 python simulator/fetch.py --keep
+          ${{ matrix.select }} -n auto -v --basetemp=simulator-logs'
+      - run: >-
+          for cache in ~/.cache/firebreak-sim-cache-*; do
+          FIREBREAK_SIM_CACHE=$cache uv run --python 3.12 python simulator/fetch.py --keep; done
       - if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: simulator-${{ matrix.run }}
           path: |
             simulator-logs/
-            ~/.cache/firebreak-sim/*.log
+            ~/.cache/firebreak-sim-*/*.log
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { device: biscuit, run: biscuit-8146-unlock, select: biscuit-8146-unlock }
-          - { device: biscuit, run: biscuit-entries, select: "test_an_entry and biscuit" }
-          - { device: biscuit, run: biscuit-factory-reset, select: biscuit-factory-reset }
-          - { device: biscuit, run: biscuit-fireos5-move, select: biscuit-fireos5-move }
-          - { device: biscuit, run: biscuit-stock, select: biscuit-stock }
-          - { device: biscuit, run: biscuit-stock-then-unlock, select: after_a_stock_write }
-          - { device: biscuit, run: biscuit-unlock, select: biscuit-unlock }
-          - { device: donut, run: donut-entries, select: "test_an_entry and donut" }
-          - { device: donut, run: donut-stock, select: donut-stock }
-          - { device: donut, run: donut-unlock, select: donut-unlock }
-          - { device: radar, run: radar-6436-unlock, select: radar-6436-unlock }
-          - { device: radar, run: radar-backup-restore, select: radar_backup }
-          - { device: radar, run: radar-entries, select: "test_an_entry and radar" }
-          - { device: radar, run: radar-unlock, select: radar-unlock }
+          - { device: biscuit, run: biscuit-entries, select: -m biscuit -k test_an_entry }
+          - { device: biscuit, run: biscuit-fireos5-move, select: -k biscuit-fireos5-move }
+          - { device: biscuit, run: biscuit-routes, select: '-m biscuit -k "not test_an_entry and not fireos5"' }
+          - { device: donut, run: donut, select: -m donut }
+          - { device: radar, run: radar, select: -m radar }
 
 name: Simulator
 

@@ -429,7 +429,8 @@ def create(
     WORK.mkdir(exist_ok=True, parents=True)
     CLOCK.unlink(missing_ok=True)
     TRACE.unlink(missing_ok=True)
-    docker(arguments=["build", "-q", "-t", IMAGE, str(HERE)], capture_output=True)
+    if os.environ.get("FIREBREAK_SIM_BUILT") != "1":
+        docker(arguments=["build", "-q", "-t", IMAGE, str(HERE)], capture_output=True)
     name = f"firebreak-sim-{uuid.uuid4().hex[:8]}"
     state = {
         "cache": str(cache),

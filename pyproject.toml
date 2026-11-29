@@ -107,7 +107,8 @@ commands = [
         { replace = "posargs", extend = true },
     ],
 ]
-deps = ["pytest"]
+deps = ["pytest", "pytest-xdist==3.8.0"]
+pass_env = ["FIREBREAK_SIM_BUILT"]
 skip_install = true
 
 [tool.tox.env.test]

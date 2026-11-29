@@ -21,6 +21,14 @@ PROMPTS = {
 }
 TIMED_OUT = 124
 VERDICT = re.compile(r"(✅ The|ERROR:|Start the|Short the).*")
+WORKER = os.environ.get("PYTEST_XDIST_WORKER")
+if WORKER:
+    for variable, folder in (
+        ("FIREBREAK_SIM", "firebreak-sim"),
+        ("FIREBREAK_SIM_CACHE", "firebreak-sim-cache"),
+    ):
+        base = os.environ.get(variable) or str(pathlib.Path.home() / ".cache" / folder)
+        os.environ[variable] = f"{base}-{WORKER}"
 WORK = pathlib.Path(
     os.environ.get("FIREBREAK_SIM") or pathlib.Path.home() / ".cache/firebreak-sim"
 )

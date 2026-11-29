@@ -22,6 +22,7 @@ DEVICE=radar simulator/run.sh OUT restore --force BACKUP
 uvx --with tox-uv tox -e simulator                # every simulator test
 uvx --with tox-uv tox -e simulator -- -m donut     # one device's
 uvx --with tox-uv tox -e simulator -- -k donut-unlock  # one test
+uvx --with tox-uv tox -e simulator -- -m donut -n 3    # 3 Dots at once
 python3 simulator/trace.py OUT.jsonl             # one command per line, for diff
 python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per range
 ```
@@ -43,9 +44,18 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   The entry tests run firebreak twice per case; the route tests run `run.sh`
   once per route, a radar backup and its restore included, and need firebreak's
   exit status 0 and its verdict. Each test's logs are in its pytest temporary
-  folder.
-- `.github/workflows/simulator.yml` runs them on GitHub's Ubuntu runners,
-  one job per route or per device's entry commands, all at once. A pull
+  folder. With pytest-xdist's `-n`, each worker adds its name to
+  `FIREBREAK_SIM` and `FIREBREAK_SIM_CACHE`, such as `~/.cache/firebreak-sim-gw0`,
+  so each worker runs its own Dot.
+- `.github/workflows/simulator.yml` runs them on GitHub's Ubuntu runners in
+  five jobs, all at once: biscuit's entry tests, its Fire OS 5 move, its other
+  routes, donut's tests and radar's. Each job runs its tests with `-n auto`, a
+  Dot per CPU. A job per route took 14 jobs, and a free plan runs 20 at once,
+  so a new test queued behind the others. On 2026-11-29 the five jobs took
+  3m 28s, where 14 took 4m 0s to 4m 12s. A Dot that shares a runner with 3
+  others takes 10% to 30% longer per test. biscuit's 24 tests kept 4 Dots
+  busy for 5 minutes in one job, and the Fire OS 5 move, the longest test,
+  took 209 s next to 3 other Dots, so biscuit's tests run in three jobs. A pull
   request or a push to main that touches `firebreak/`, `simulator/`,
   `pyproject.toml` or the workflow runs every test, as does a run started by
   hand. It is not a required check, so a slow run never holds up a merge.
@@ -55,14 +65,20 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   cache, and after a passing
   run `fetch.py --keep` copies each download firebreak names from there into
   `~/.cache/firebreak`. It skips the files firebreak writes for itself, which
-  would carry one run's state into the next. Each job caches
+  would carry one run's state into the next. It copies from each worker's
+  cache. Each job caches
   `~/.cache/firebreak` under its own key, because a cache cannot change once
   saved and the jobs fetch different OTAs. A job with no entry of its own
   starts from another job's for the same device, so it downloads only what
   that one lacks. The key hashes the workflow and `fetch.py` too, so a new
   download gets saved. The jobs share the image's layers in GitHub's cache,
   so the source downloads and the compile run again only when
-  `simulator/Dockerfile` changes. A failed job uploads its pytest temporary
+  `simulator/Dockerfile` changes. `dot.py create` builds the image itself, but
+  not when `FIREBREAK_SIM_BUILT` is `1`, as the workflow sets it. There its
+  build ran on the builder `setup-buildx-action` makes the default, which has
+  none of GitHub's cache, and built the image again from the start: 47 s to
+  64 s of every job's first `create`, measured on 2026-11-29, for an image it
+  then did not load. A failed job uploads its pytest temporary
   folder, with every run's log.
 - `run.sh` makes a new Dot, runs firebreak, and leaves `OUT.log`, the trace
   (`OUT.jsonl` and `OUT.txt`), a disk snapshot (`OUT.snapshot`) and the raw
@@ -708,6 +724,9 @@ The simulator accepts these, where a real Dot may not:
   sends its transfer the same way and answers an empty string, as the real
   one does through `sudo`, which swallows the transfer's error. It raises
   `NotThereError` when the Echo is not in its bootrom, as `found` does.
+- `ports.py` also gives `firebreak.mediatek.usbdl` a `time` whose `monotonic`
+  counts real time, so its deadlines for the bootrom's answers do not run
+  K times fast.
 - The bootrom serves a control transfer while it waits for its next byte, so
   a trigger can start stage 1 while the data stream is idle. The wait for a
   reply is real time, 5 s: on the fast clock it was 0.25 s at the default
@@ -782,7 +801,15 @@ bound K:
   has been stock-fastboot for 10 minutes".
 - firebreak waits 5 s for a 64-block payload read. At K=100 and at K=200, 1
   of the 3 runs from no light stopped there, with 25,550 and 26,572 of
-  32,772 bytes.
+  32,772 bytes. On 2026-11-29 runs stopped the same way at K=20, with 4 Dots
+  on a 4-CPU runner: a donut's `twrp --force` read none of 32,768 bytes of its
+  IDME, and a donut's `unlock` read 28,665 of a TEE block it wrote. Holding
+  the clock for each read was not enough: the deadline is
+  `firebreak.mediatek.usbdl`'s, and it ran on between the reads. So
+  `ports.py` gives that module a `time.monotonic` that counts real time, and
+  its 5 s read deadline and 10 s handshake are both real time, as a control
+  transfer's reply already was. 8 Dots on a Mac, with busy loops on all 10
+  of its Docker CPUs, did not stop either way, so only CI shows the change.
 - At K=20 all 18 runs rooted, 6 at a time. At K=100, 2 of 6 stopped, and at
   K=200, 4 of 6.
 
