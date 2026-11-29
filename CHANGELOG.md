@@ -25,6 +25,252 @@ This project adheres to [Semantic Versioning](https://semver.org).
   on hardware before USB is touched. `--select-a` selects stock slot A
   again, the undo and the rescue. The guide is `docs/laser.md`.
 
+### Changed
+
+- The `brotli` extra installs Brotli 1.2.1, which publishes wheels for Python
+  3.14. Brotli 1.1.0 had none, so on Python 3.14 the extra was built from
+  source and needed a C compiler.
+
+### Fixed
+
+- On Linux, a run under `sg plugdev -c`, the command firebreak itself prints
+  when a shell predates its user joining `plugdev`, no longer stops with that
+  same message. `sg` makes `plugdev` the effective group, which the check now
+  counts.
+- A TWRP partition write that loses adb's answer at its md5 reads, its flush,
+  or its push and `dd` through `/tmp` waits for the Echo to reconnect and tries
+  again, up to 3 times, as its start-sector read and its push to a partition
+  already did. Before, a lost first read rewrote an image already in place,
+  and the others stopped the run with "do not reboot". `restore`'s boot0 and
+  boot1 retry their md5 reads the same way, and write the area again when its
+  read-back differs. Each of those reads waits 30 s plus its size at 5 MiB/s,
+  where every read waited 300 s.
+- An OTA's `system.transfer.list` command whose block count does not match
+  its numbers, or is odd, stops the run with that reason. Before, a wrong
+  count went unchecked, and an odd one left its last number out of the image.
+
+## 1.6.0 - 2026-11-28
+
+### Added
+
+- `report` copies what it prints after its request for help to the
+  clipboard, through `pbcopy`, `clip`, `wl-copy`, `xclip` or `xsel`, and says
+  so. Over ssh, or with none of those, it copies nothing.
+- `docs/devices.md` covers Fire OS 6575.1 build 8888, the one build Amazon
+  began offering on 2026-11-25 to 17 of the Echoes here at once, read from all
+  17 OTAs before ftvdb listed them. Only `boot` and `system` change: every LK,
+  u-boot, TEE, `scp` and `mcupm` image matches the build before, and six
+  devices ship a rebuilt preloader that keeps its size, its description and
+  its anti-rollback version, so only the CSV tells those builds apart. Each of
+  the 17 partition CSVs carries the build's rows, and each device's own section
+  covers 8888: its read date, its build list, the range its `Builds` table row
+  gives, and its image counts.
+- `stock 8888` writes Fire OS 6575.1 build 8888 to the Echo Dot (2nd
+  Generation). The build was restored to a Dot and unlocked from, so it ships
+  verified. The default build stays 8349.
+- `report` decodes the eMMC's EXT_CSD revision and its wear: the pre-EOL
+  state and both life estimates, as a range of rated life used. On a card
+  older than eMMC 5.0 it labels those bytes as reserved, because only eMMC 5.0
+  defined them.
+
+### Changed
+
+- firebreak needs Python 3.12 or later, where it needed 3.9. `uvx` downloads
+  one where none is installed, so the documented commands are unchanged.
+  Apple's `/usr/bin/python3`, 3.9.6, no longer runs it.
+- On Windows, the wait for amonet's fastboot after a bootrom write, and
+  the wait for an Echo to name its device, say that the fastboot driver is
+  missing when Windows lists an Echo in fastboot and `fastboot devices` does
+  not. Before, only the main wait said so: the first timed out with "did not
+  come back in amonet's fastboot" and the second waited with no word.
+- Every command firebreak tells you to run, and each command it names in a
+  message, is set in backticks, so it stands apart from the sentence around
+  it. The twelve messages that said "run this again" or "run it again" name
+  the exact command instead, as the others already did.
+- `report` prints the kernel's `life_time` and `pre_eol_info` only when it
+  cannot read the EXT_CSD, whose decoded rows say the same, and its kernel log
+  leaves out each filesystem's `mounted filesystem with` and
+  `SELinux: initialized` lines, which could push the eMMC's own lines out of
+  the 60 it keeps.
+- A block read through amonet's payload, on a Dot or an Echo (2nd
+  Generation), that gets back only the payload's own flush word says
+  "amonet's payload answered, but the eMMC sent no data". A write that gets
+  nothing back says "amonet's payload sent no acknowledgement". Before, each
+  gave only a count of bytes. `docs/troubleshooting.md` says what to do next.
+- `bootrom`'s prompt says that only amonet's payload can write a preloader
+  back, so an eMMC that payload cannot reach keeps the Echo in its bootrom.
+
+### Fixed
+
+- `unlock` locks adb to the public half of `~/.android/adbkey`, derived from
+  that private key, and no longer reads `adbkey.pub`. adb 28.0.3, which Touch
+  Portal ships, writes no `adbkey.pub`, so the run stopped with "cannot be
+  read", and an `adbkey.pub` that came from another computer would have
+  locked the Echo to a key adb does not sign with.
+- The move from Fire OS 5 writes Fire OS 6 4315's boot and system to both
+  slots, not only the active one. `boot-root.zip` patches both, and on a Dot
+  whose other slot still held Fire OS 5 it stopped with
+  `boot cmdline has no veritykeyid`. A rerun on a Dot that stopped that way
+  writes 4315 to the other slot before the zip.
+- `builds` gives a build whose codename carries a fifth digit the Fire OS
+  version the Echo itself reports: `NS65751` is 6575.1, not 6.5.7.5.1. A
+  four-digit codename still dots out, as `NS6575` to 6.5.7.5.
+
+## 1.5.0 - 2026-11-25
+
+### Added
+
+- `survey` reads a block OTA whose bootloader is `images/u-boot.bin` and a
+  signed copy of it, with no LK, preloader or TEE, as cypress's, hoya's,
+  rhodes' and sycamore's are, and gives `odm`, `product`, `logo` and `vbmeta`
+  rows of their own. It takes the codename from `ro.product.device` without
+  `_ftv`, which hoya's later OTAs add, as it already did for `_puffin`.
+  `docs/devices.md` covers all four, read from every OTA ftvdb lists, with a
+  partition CSV each, so every Echo ftvdb lists is now covered.
+- `docs/devices.md` covers crown's 8150, 8151, 8848 and 8851, the four OTAs
+  ftvdb has gained since crown was read. 8848 and 8851 are Fire OS 6575.1 and
+  bring a second LK, TEE and preloader.
+- `survey` reads a block OTA whose `system` and `vendor` data is brotli
+  compressed and whose LK and TEE are `images/lk.img` and `images/tee.img`, as
+  athena's and theia's are. It takes the build properties from
+  `system/build.prop` where an OTA carries no `target.build.prop`, and gives
+  `vendor` a row of its own. Reading one needs brotli, which no route needs, so
+  it installs as the `firebreak[brotli]` extra and an OTA that wants it says so.
+  `docs/devices.md` covers athena and theia, read from every OTA ftvdb lists,
+  with a partition CSV each.
+- `docs/devices.md` opens with an index of all 39 devices: codename, the
+  device it is, and the model its CSV rows carry.
+- `survey` reads a Vega `.swu`, the container the Echo Hub, the Echo Spot of
+  the 2nd generation, the Echo Show 5 of the 3rd, the Echo Dot Max, the Echo
+  Show 11, the Echo Show 8 of the 4th and the Echo Studio of the 2nd ship
+  instead of an Android OTA zip. It reads the CPIO archive's headers and the
+  `sw-description` manifest inside it, and prints the build number, its build
+  time, the device and a CSV row for every image the manifest names.
+  `docs/devices.md` covers all seven, read from every OTA ftvdb lists, with a
+  partition CSV each.
+- `survey` reads a block OTA that carries `images/bootloader` and
+  `images/bootloader_prod` in place of an LK, a preloader and a TEE, as the
+  Echo Show of the 1st and 2nd generations, knight and bishop, do. It gives
+  the two images their own CSV rows, and reports neither build descriptions,
+  anti-rollback versions nor a TEE, which those OTAs do not carry.
+  `docs/devices.md` covers both, read from every OTA ftvdb lists, with a
+  partition CSV each.
+- `survey` reads a block OTA that names `images/preloader.bin`, as the Echo
+  Spot (1st Generation), rook, does. `docs/devices.md` covers rook, read from
+  all 5 OTAs ftvdb lists, with `rook-partitions.csv`. Its OTA ships the
+  preloader alone, with boot0's headers beside it, where every other block OTA
+  here carries boot0 whole.
+- `docs/devices.md` covers eight more devices `survey` already read: checkers
+  and cronos, the Echo Show 5 of the 1st and 2nd generations, croissant, the
+  Echo Flex, cupcake, the Echo Input, octave, the Echo Studio, pablo, the Echo
+  Sub, and sapphire and kyanite, the Echo Link and Echo Link Amp. Each is read
+  from every OTA ftvdb lists, with a partition CSV each, and a section gathers
+  the eleven devices whose LK carries commit `6f7225e`.
+- `survey` reads an OTA whose payload names a `uboot` partition, with four
+  `brhgptlk` copies in place of a preloader or an `lk`, as the Echo and Echo
+  Dot of the 4th generation and later do. For those it reports the `timestamp`
+  each FIT image's root node carries, one line each for `uboot`, the TEE,
+  `scp` and `mcupm`, in place of the build descriptions and the anti-rollback
+  versions, which those images do not hold.
+- `docs/devices.md` covers laser, brownie, ganache, cannoli, cheesecake and
+  churro — the Echo (4th Generation), the Echo Dot (4th and 5th Generations),
+  both Echo Dot with Clock variants and the Echo Pop — each read from every OTA
+  ftvdb lists, with a partition CSV each, and a section on what the six have in
+  common.
+- `survey` reads an OTA whose payload names four `brhgptpl` partitions and no
+  `preloader`, as the Echo Dot (3rd Generation) Refresh of 2019, crumpet, does.
+  It takes the preloader from inside the first of them, and gives all four
+  their own CSV rows.
+- `docs/devices.md` covers crumpet, read from all 18 OTAs ftvdb lists, with
+  `crumpet-partitions.csv`.
+- `docs/devices.md` covers pascal, the Echo (3rd Generation), sonar, the Echo
+  Plus (1st Generation), and lidar, the Echo Plus (2nd Generation), each read
+  from every OTA ftvdb lists, with a partition CSV each. `survey` already read
+  all three.
+- `docs/devices.md` covers doebrite, the Echo Dot with Clock (3rd Generation),
+  read from all 5 OTAs ftvdb lists, with `doebrite-partitions.csv`. It is built
+  as crumpet is, so `survey` already read it.
+
+### Changed
+
+- An Echo whose Fire OS 5 setup cannot move to Fire OS 6, a radar or a Dot
+  older than 5.5.5.4, no longer only stops. On a terminal, `unlock` asks
+  whether to erase it and continues as `--factory-reset` on `yes`. Otherwise it
+  stops and prints the whole command to run with `--factory-reset`.
+- A command that firebreak prints for a uvx run includes `--managed-python`
+  when the run uses a Python that uv installed. This also applies to the
+  upgrade notice. Before, those commands left the option out.
+- A build description with no commit before it, which is every crumpet and
+  every donut preloader, reports the build timestamp rather than `<none>`. The
+  donut table's `pl_build_desc` column holds those timestamps now, and its rows
+  split where one covered several preloaders.
+
+## 1.4.5 - 2026-11-20
+
+### Changed
+
+- A failed read of which Echo this is, from its bootrom, ends its step with a
+  cross and its time rather than a check mark and `skip`.
+
+## 1.4.4 - 2026-11-19
+
+### Changed
+
+- A run that cannot read the bootloader in an Echo's flash from its bootrom
+  says which read failed and why.
+
+## 1.4.3 - 2026-11-17
+
+### Changed
+
+- `short --device radar` says where an Echo (2nd Generation)'s test point is:
+  the same passive as an Echo Dot (2nd Generation)'s. Both name it the same
+  way, and warn off C52 beside it.
+- A fastbrick that does not start points to `short` and the device's XDA
+  thread.
+- An unlock that roots an Echo ends by crediting the unlock's author, Roger
+  Ortiz, with links to support that work and to the unlock's XDA thread.
+
+## 1.4.2 - 2026-11-17
+
+### Changed
+
+- Support moved to `#firebreak-support` in the 0x7E Labs Discord, and asks
+  for the failed run's own output as well as `report`'s.
+
+### Fixed
+
+- `unlock` stopped on an Echo (2nd Generation) whose bootloader reports an
+  8-digit commit, `ae269a7b-20170719_072038`, saying it could not read the
+  version. It now reads a commit of 7 or 8 digits.
+
+## 1.4.1 - 2026-11-16
+
+### Fixed
+
+- `backup` estimated each partition from the speed of a pull alone, so a
+  step took 3 to 4 times its estimate. It now uses the rate a whole backup
+  measured.
+- Two steps of `unlock fireos6`'s move from Fire OS 5 pushed their estimate
+  and check mark out of line. They are renamed `waiting for 4315's migration`
+  and `waiting for 4315 to reach Alexa`, which also says what each waits for.
+
+## 1.4.0 - 2026-11-16
+
+### Changed
+
+- `unlock fireos6` moves an Echo Dot (2nd Generation) on Fire OS 5.5.5.4 to
+  Fire OS 6 and keeps its setup, Wi-Fi and Alexa registration included,
+  where it erased it. It takes Amazon's own route: it installs the bridge
+  build 4315, starts it once so Amazon's migration moves the setup and 4315
+  finishes its own setup online, then installs 8349 over it. Amazon's
+  migration leaves out the signing algorithm 8349 needs to reach Alexa, so
+  firebreak adds it before 8349 goes on. It asks first, and keeps Amazon's
+  updates off at each step.
+  Any other Fire OS 5, and an Echo (2nd Generation) on Fire OS 5, stops with
+  nothing written; `--factory-reset` erases it as before.
+- `unlock` takes `--force`, which answers that question.
+
 ### Fixed
 
 - `unlock fireos5` asked for the fastboot gesture when the rooted Fire OS 5 it
@@ -137,7 +383,7 @@ This project adheres to [Semantic Versioning](https://semver.org).
   the Echo Dot (2nd Generation), which added the `COMPUTER` wake word.
   `5.5.0.3` is still the first, build 1969.
 - An Echo Dot (3rd Generation) on 4655's LK, `0db8914-20221005_072344`, is
-  recognised.
+  recognized.
 
 ### Changed
 
@@ -331,7 +577,7 @@ This project adheres to [Semantic Versioning](https://semver.org).
   its TEE and its recovery, in place of saying it erases everything. On a
   radar it kept userdata; no other device has been read.
 - A waiting line and the restore's `Starting now.` end at their last word on
-  a terminal that shows colour, in place of trailing spaces.
+  a terminal that shows color, in place of trailing spaces.
 - `survey` reads an OTA whose payload names two TEE partitions, where it
   refused such an OTA with `the OTA has no tee image`. Every Echo Dot
   (3rd Generation) OTA names `tee1` and `tee2` and writes the same image to

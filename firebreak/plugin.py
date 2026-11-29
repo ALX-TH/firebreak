@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import hashlib
-from typing import TYPE_CHECKING, Protocol, Union
+from typing import TYPE_CHECKING, Protocol
 
 from firebreak.states import State
 
@@ -14,6 +14,14 @@ if TYPE_CHECKING:
     from firebreak.plan import Action
 
 BOOT0 = "boot0"
+
+
+@dataclasses.dataclass(frozen=True)
+class Author:
+    home: str
+    name: str
+    short_name: str
+    support: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -36,6 +44,7 @@ class Device:
     named_by_bootloader: bool = True
     recovery_command: bytes = b""
     short_gesture: str = ""
+    thread: str = ""
     twrp_models: frozenset[str] = frozenset()
     unlock_keeps_misc: bool = False
 
@@ -164,6 +173,7 @@ class Unlock:
     requires: frozenset[Feature]
     source: Download
     version: str
+    author: Author | None = None
     fastbricks: dict[str, str] = dataclasses.field(default_factory=dict)
     files: dict[str, Download] = dataclasses.field(default_factory=dict)
     layout: Layout | None = None
@@ -193,14 +203,14 @@ class ZeroRpmb:
     label: str = "zero the RPMB"
 
 
-Step = Union[
-    ClearBoot0Header,
-    FastbootFlash,
-    ForceFastboot,
-    PayloadCommand,
-    Reboot,
-    Repartition,
-    ResetBcb,
-    Write,
-    ZeroRpmb,
-]
+type Step = (
+    ClearBoot0Header
+    | FastbootFlash
+    | ForceFastboot
+    | PayloadCommand
+    | Reboot
+    | Repartition
+    | ResetBcb
+    | Write
+    | ZeroRpmb
+)

@@ -16,20 +16,40 @@ if TYPE_CHECKING:
     import pathlib
 
 BLOCK = 4096
+
 KINDS = {
     "lk": ota.OperationType.REPLACE_BZ,
     "tee": ota.OperationType.REPLACE_XZ,
 }
+try:
+    import brotli
+except ImportError:
+    brotli = None
+
+NEEDS_BROTLI = pytest.mark.skipif(brotli is None, reason="brotli is not installed")
 
 
-def block_ota(*, new_data: bytes, path: pathlib.Path, transfer: str) -> pathlib.Path:
+def block_ota(
+    *,
+    new_data: bytes,
+    packed: bool = False,
+    path: pathlib.Path,
+    preloader: str | None = "images/preloader.img",
+    transfer: str,
+) -> pathlib.Path:
     members = {
-        member: image(name=name, size=1000) for name, member in ota.BLOCK_IMAGES.items()
+        candidates[0]: image(name=name, size=1000)
+        for name, candidates in ota.BLOCK_IMAGES.items()
+        if name != "preloader"
     }
+    if preloader is not None:
+        members[preloader] = image(name="preloader", size=1000)
     return write_ota(
         members={
             **members,
-            "system.new.dat": new_data,
+            ("system.new.dat.br" if packed else "system.new.dat"): (
+                brotli.compress(new_data) if packed else new_data
+            ),
             "system.transfer.list": transfer.encode(),
         },
         path=path,
@@ -126,6 +146,75 @@ def payload(  # ruff: ignore[too-many-arguments]
     return head + manifest + bytes(signature) + data
 
 
+@NEEDS_BROTLI
+def test_a_brotli_member_that_ends_early(*, tmp_path: pathlib.Path) -> None:
+    update = write_ota(
+        members={"system.new.dat.br": brotli.compress(bytes(BLOCK))[:-4]},
+        path=tmp_path / "ota.zip",
+    )
+    with zipfile.ZipFile(file=update) as archive:
+        reader, _ = ota.new_data(archive=archive, name="system")
+        with pytest.raises(expected_exception=FatalError, match="ends early"), reader:
+            reader.read(BLOCK)
+
+
+@NEEDS_BROTLI
+def test_a_brotli_member_with_trailing_bytes(*, tmp_path: pathlib.Path) -> None:
+    update = write_ota(
+        members={"system.new.dat.br": brotli.compress(bytes(BLOCK)) + b"junk"},
+        path=tmp_path / "ota.zip",
+    )
+    with zipfile.ZipFile(file=update) as archive:
+        reader, _ = ota.new_data(archive=archive, name="system")
+        with pytest.raises(expected_exception=FatalError, match="is damaged"), reader:
+            reader.read(BLOCK + 1)
+
+
+@NEEDS_BROTLI
+def test_a_brotli_reader_reads_to_the_end(*, tmp_path: pathlib.Path) -> None:
+    body = bytes(range(256)) * 8
+    update = write_ota(
+        members={"system.new.dat.br": brotli.compress(body)},
+        path=tmp_path / "ota.zip",
+    )
+    with zipfile.ZipFile(file=update) as archive:
+        reader, _ = ota.new_data(archive=archive, name="system")
+        with reader:
+            assert reader.readable()
+            assert reader.read() == body
+        assert reader.closed
+
+
+def test_an_ota_that_needs_brotli_without_it(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    update = write_ota(
+        members={
+            "boot.img": image(name="boot", size=1000),
+            "images/lk.bin": image(name="lk", size=1000),
+            "images/preloader.img": image(name="preloader", size=1000),
+            "images/tz.img": image(name="tee", size=1000),
+            "system.new.dat.br": b"not brotli at all",
+            "system.transfer.list": b"4\n2\n0\n0\nnew 2,0,2\n",
+        },
+        path=tmp_path / "ota.zip",
+    )
+    monkeypatch.setattr(name="brotli", target=ota, value=None)
+    with pytest.raises(expected_exception=FatalError, match="pip install"):
+        ota.extract(update=update, work=tmp_path)
+
+
+def test_an_ota_with_no_system_data(*, tmp_path: pathlib.Path) -> None:
+    update = write_ota(
+        members={"system.transfer.list": b"4\n0\n0\n0\n"}, path=tmp_path / "ota.zip"
+    )
+    with (
+        zipfile.ZipFile(file=update) as archive,
+        pytest.raises(expected_exception=FatalError, match=r"no system\.new\.dat"),
+    ):
+        ota.new_data(archive=archive, name="system")
+
+
 def test_blob_and_number_check_the_wire_type() -> None:
     assert ota.blob(value=b"x") == b"x"
     assert ota.number(value=7) == 7
@@ -137,6 +226,22 @@ def test_blob_and_number_check_the_wire_type() -> None:
         expected_exception=FatalError, match="has bytes where it needs a number"
     ):
         ota.number(value=b"x")
+
+
+def test_block_images_takes_the_bootloader_set_only_without_an_lk() -> None:
+    bootloader = frozenset({"boot.img", "images/bootloader", "images/bootloader_prod"})
+    assert ota.block_images(names=bootloader) is ota.BOOTLOADER_IMAGES
+    assert ota.block_images(names=frozenset({"boot.img"})) is ota.BLOCK_IMAGES
+    both = bootloader | {"images/lk.bin"}
+    assert ota.block_images(names=both) is ota.BLOCK_IMAGES
+
+
+def test_block_images_takes_the_uboot_set_only_without_an_lk() -> None:
+    uboot = frozenset({"boot.img", "images/u-boot.bin", "images/u-boot.bin.signed"})
+    assert ota.block_images(names=uboot) is ota.UBOOT_IMAGES
+    assert ota.block_images(names=uboot | {"images/lk.bin"}) is ota.BLOCK_IMAGES
+    held = uboot | {"images/bootloader", "images/bootloader_prod"}
+    assert ota.block_images(names=held) is ota.BOOTLOADER_IMAGES
 
 
 def test_extract(*, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path) -> None:
@@ -206,13 +311,13 @@ def test_extract_blocks_keeps_the_system_image(
         transfer="4\n2\n0\n0\nnew 2,0,2\n",
     )
     builds = []
-    write_system = ota.write_system
+    write_part = ota.write_part
 
     def counted(**arguments: object) -> None:
         builds.append(arguments)
-        write_system(**arguments)
+        write_part(**arguments)
 
-    monkeypatch.setattr(name="write_system", target=ota, value=counted)
+    monkeypatch.setattr(name="write_part", target=ota, value=counted)
     ota.extract(update=update, work=tmp_path)
     ota.extract(update=update, work=tmp_path)
     assert len(builds) == 1
@@ -227,6 +332,47 @@ def test_extract_blocks_keeps_the_system_image(
     assert len(builds) == 3
     assert (tmp_path / "system.img").read_bytes() == bytes(2 * BLOCK)
     assert sidecar.read_text() == hashlib.sha256(bytes(2 * BLOCK)).hexdigest()
+
+
+def test_extract_blocks_needs_every_image(*, tmp_path: pathlib.Path) -> None:
+    update = block_ota(
+        new_data=bytes(2 * BLOCK),
+        path=tmp_path / "ota.zip",
+        preloader=None,
+        transfer="4\n2\n0\n0\nnew 2,0,2\n",
+    )
+    with pytest.raises(expected_exception=FatalError, match="has no preloader image"):
+        ota.extract(update=update, work=tmp_path)
+
+
+def test_extract_blocks_reads_a_preloader_named_bin(*, tmp_path: pathlib.Path) -> None:
+    ota.extract(
+        update=block_ota(
+            new_data=bytes(2 * BLOCK),
+            path=tmp_path / "ota.zip",
+            preloader="images/preloader.bin",
+            transfer="4\n2\n0\n0\nnew 2,0,2\n",
+        ),
+        work=tmp_path,
+    )
+    assert (tmp_path / "preloader.img").read_bytes() == image(
+        name="preloader", size=1000
+    )
+
+
+@NEEDS_BROTLI
+def test_extract_blocks_reads_brotli_system_data(*, tmp_path: pathlib.Path) -> None:
+    body = bytes(range(256)) * 32
+    ota.extract(
+        update=block_ota(
+            new_data=body,
+            packed=True,
+            path=tmp_path / "ota.zip",
+            transfer="4\n2\n0\n0\nnew 2,0,2\n",
+        ),
+        work=tmp_path,
+    )
+    assert (tmp_path / "system.img").read_bytes() == body
 
 
 def test_extract_blocks_takes_only_what_was_asked_for(
@@ -376,6 +522,9 @@ def test_transfer_list() -> None:
         ("2\n1\n0\n0\nnew 2,0,1\n", "transfer list is version 2"),
         ("4\n1\n0\n0\nmove 2,0,1\n", "has a 'move' command"),
         ("4\n1\n0\n0\nnew 2,0,x\n", "has a 'new' command"),
+        ("4\n1\n0\n0\nnew 3,0,1,2\n", "do not pair into ranges"),
+        ("4\n1\n0\n0\nnew 4,0,1\n", "do not pair into ranges"),
+        ("4\n1\n0\n0\nnew\n", "do not pair into ranges"),
         ("4\n1\n0\n0\nnew 2,1,1\n", "an empty or reversed range"),
         ("4\n1\n0\n0\nnew 2,1,2\n", "leaves a gap"),
         ("4\n1\n0\n0\n", "writes nothing"),

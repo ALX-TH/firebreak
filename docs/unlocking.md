@@ -7,7 +7,7 @@ for the default, `unlock fireos6`; [Targets](#targets) has the
 others, and [Back to stock](#back-to-stock-the-stock-target) the `stock` target.
 [Each device](#each-device) holds what is true of one device alone.
 
-| state | how it is recognised | what the run does |
+| state | how it is recognized | what the run does |
 | --- | --- | --- |
 | stock-booted | `adb get-state` says `unauthorized`, or Fire OS 6 without root | prints the fastboot gesture, and the + gesture for a Dot already on amonet v2.0.0 |
 | stock-fastboot | `unlock_status` is `false`, and `lk_build_desc` is none of the two below | the device's fastbrick |
@@ -245,15 +245,47 @@ others, and [Back to stock](#back-to-stock-the-stock-target) the `stock` target.
 - Nothing in the cache names the Echo any more, and nothing on the command
   line does either: `--device` is `short`'s alone. A bootloader that names no
   product, or a partition table that does not read, leaves a run with no name,
-  and it stops rather than take one from the person running it. Two Echo
-  devices swapped between runs are each named by their own flash. `short` is
-  the exception because where the test point is differs by device, and the run
-  has to say that before any bootrom answers.
+  and it stops rather than take one from the person running it. A read that
+  failed says why, as a warning that names the read: the user area, the
+  table, its checksums, or `lk_a` or `lk_b`, with the read's own error. A run
+  that already knows the device from a USB product or a marker prints the
+  same warning and carries on. On 2026-11-19 a user's Dot, dark after an
+  unlock that did not finish, stopped this way from its bootrom with only
+  "skip" against the step, and nothing said whether the table or the USB link
+  failed. Two Echo devices swapped between runs are each named by their own
+  flash. `short` is the exception because where the test point is differs by
+  device, and the run has to say that before any bootrom answers.
 - In fastboot, the report also prints `antirback_pl_version`,
   `antirback_tee_version` and `antirback_lk_version`.
+- The report copies what follows its request for help to the clipboard,
+  where the computer has one: `pbcopy` on macOS, `clip` on Windows, and on
+  Linux `wl-copy` under Wayland or `xclip` or `xsel` under X. `clip` takes
+  UTF-16LE with no byte order mark; the others take UTF-8. Measured on
+  Windows 11 by reading the clipboard back: with a mark, `clip` keeps it as a
+  character at the start, and UTF-8 garbles any character past ASCII. Over
+  ssh it copies nothing, because the tools there fill the remote computer's
+  clipboard, not the user's. A failed copy says nothing: the report is on
+  screen either way. The copy cannot hold the output of the run that failed,
+  which came from another command, so the report asks for that as well.
 - The report shows only the first 4 characters of a serial number. Amazon's
   start with a prefix that may name the device type: `G090` on every biscuit
   seen here.
+- The report reads the eMMC's wear from its raw EXT_CSD in debugfs, at
+  `mmc0/mmc0:*/ext_csd`, because the biscuit's kernel has no `rev` in sysfs.
+  TWRP does not mount debugfs, though its kernel has it, so the report mounts
+  its own copy in `/tmp` for the read and takes it down after. It decodes
+  the revision, byte 192, and the wear fields, bytes 267 to 269, which eMMC
+  5.0, revision 7, defined. On an older card
+  those bytes are reserved, and the kernel's `life_time` shows `0x00 0x00`
+  whatever they hold, so the report labels them as such rather than as wear.
+  Measured on 2026-11-25 over network adb on eight Echoes, from Fire OS: the
+  read works on biscuit, radar and donut. Five Samsung cards are revision 7,
+  with pre-EOL 1 and life estimates from 1 to 3. Three Micron cards are
+  revision 6 and hold 1 there, then 4 and 2, 8 and 5, and 9 and 7; the
+  highest are on a test biscuit and a radar in daily use, which fits those bytes
+  being Micron's own counters, but no standard says so. The donut's SK Hynix
+  card is revision 6 and holds 0 in all three. None of these predicts a card
+  whose firmware locks it read-only.
 
 ## A Dot on emOS
 
@@ -465,14 +497,30 @@ others, and [Back to stock](#back-to-stock-the-stock-target) the `stock` target.
 - `short` reads better with `--device`. Nothing on USB says which Echo is
   dark, and the run has to name the test point before the owner shorts it, so
   that name can only come from the command line.
-- Where the test point is differs by device, and nothing else about the short
-  does: both are MT8163, both answer the same bootrom, and amonet ships one
-  payload for the two. So `short` refuses nothing. A device whose test point
-  no one has found, which today is radar, and a run that names no device at
-  all, are both told that firebreak cannot say where to short it, and the run
-  waits for a bootrom anyway. Nothing is written while it waits, and the
-  bootloader read names the Echo afterwards, so `--device` only picks whose
-  test point to describe.
+- Where the test point is can differ by device, and nothing else about the
+  short does: both are MT8163, both answer the same bootrom, and amonet ships
+  one payload for the two. So `short` refuses nothing. A device whose test
+  point no one has found, and a run that names no device at all, are both told
+  that firebreak cannot say where to short it, and the run waits for a bootrom
+  anyway. Nothing is written while it waits, and the bootloader read names the
+  Echo afterwards, so `--device` only picks whose test point to describe.
+- radar's test point is where biscuit's is, the passive between R60 and C52
+  beside the eMMC. Rortiz2's amonet-radar instructions short it, and a photo
+  of a radar board, `30-002527 REV 01`, read on 2026-11-17, shows the same
+  parts. firebreak has not run `short` on a radar itself.
+- The row between R60 and C52 is the eMMC's CMD, CLK and DAT0, in that order
+  from R60, and C52 sits on its VCC. Grounding any of the three breaks the
+  preloader's read, which is all the short needs; grounding C52 shorts the
+  eMMC's supply instead, which is why both devices' gestures exclude it.
+  Labeled on biscuit's board, `30-002148 REV 01`, in Moran and Hyde's
+  [OSDFCon 2017 slides](https://www.osdfcon.org/presentations/2017/Moran_Hyde-Alexa-are-you-skynet.pdf),
+  slide 25. No source labels radar's row.
+- The short does not apply to a donut, and `short` refuses one. Its action
+  button, held from before the cable goes in, stops its bootrom in download
+  mode, `0e8d:0003`, before any preloader runs, so a broken preloader does
+  not keep it out. Nothing here has shorted one. Giese and Noubir's WiSec
+  2021 paper maps a donut's eMMC lines for reading the flash with the SoC
+  held off, not for a bootrom short.
 - amonet takes any port that appears after it lists the ports at start. So
   `short` asks for the short only once amonet logs that it is waiting, and
   sends no reset first: an Echo plugged in earlier would be in that list and
@@ -495,6 +543,22 @@ others, and [Back to stock](#back-to-stock-the-stock-target) the `stock` target.
   comes up and amonet times out waiting for it, or the bootrom step's first
   read, the partition table's `55 AA`, fails. Both stop the run before amonet
   writes anything, and a new short starts over.
+- A payload whose eMMC sends nothing answers a block read with only the
+  4-byte flush, `14 00 9f e5`, and the read waits out its 5 second timeout.
+  amonet's
+  [payload](https://github.com/xyzz/amonet/blob/master/brom-payload/main.c)
+  sends a block only when `mmc_read` succeeds, and a write's `d0 d0 d0 d0`
+  only when `mmc_write` does; a failure prints to the UART alone.
+  The client that biscuit and radar share names that, "amonet's payload
+  answered, but the eMMC sent no data", rather than giving the bare count of
+  bytes. A write that gets nothing back says "amonet's payload sent no
+  acknowledgement". It does not say the payload answered, because nothing
+  after the write shows that the payload still runs. Reported on a Dot on
+  2026-11-24, with no short held: amonet v2.0.1's payload and v1.1.0's both
+  started, and every read of the user area, boot0 and boot1, and an 8-block
+  write to boot0, came back with nothing, while the payload answered every
+  ping between them. That eMMC had run TWRP before, and it is a Samsung part,
+  whose firmware can lock such a chip as it ages.
 
 ## One command per entry point
 
@@ -566,7 +630,10 @@ reaching its state by hand first.
   prompt says that and no more, because whether userdata survives is read on
   one device only, in its own section. `bootrom` clears boot0's header, or
   erases boot0 from fastboot, which is what leaves an Echo startable from its
-  bootrom alone.
+  bootrom alone. Its prompt says that only amonet's payload can write a
+  preloader back, because nothing checks that payload against the eMMC before
+  the erase: the Echo Dot (2nd Generation)'s `No payload check before the
+  erase` says why.
 - `reboot` is the way back out, and writes nothing. It reboots a TWRP with
   `adb reboot` and any fastboot with `fastboot reboot`, and any state that
   runs the firmware is its goal, `stock-booted` among them. It does not leave
@@ -808,6 +875,13 @@ unlock's, not the stock bytes.
 - Measured on every device and host: a donut on macOS, 2026-11-08; biscuits on
   Windows, Linux and macOS and a radar on Linux, 2026-11-09. A biscuit's
   backup took 669 MiB and a radar's 403 MiB.
+- Each partition is read twice, once by the Echo's `md5sum` and once by the
+  pull, then hashed and compressed on the computer. So a step runs well
+  under the 20 MiB/s of a pull alone, and the estimate uses 5.5 MiB/s.
+  Measured on a biscuit with rooted Fire OS 5.5.5.4 on macOS, 2026-11-16:
+  3,600 MiB over its eight largest partitions took 648 s, 5.6 MiB/s, and each
+  ran at 4.6 to 6.9 MiB/s. None matched an OTA, so all were compressed. The
+  whole backup took 11 min 05 s.
 
 ### Restoring a backup
 
@@ -919,14 +993,20 @@ unlock's, not the stock bytes.
 - `system_a` is the reason it exists. Fire OS 5's image is 805,257,216 bytes
   against a 805,306,368-byte partition, so the write has 48 KiB of headroom
   and nothing checks it. Build 8149's report showed only a mismatched md5.
-- Wear comes from sysfs where a part reports it, and the erase count only
-  from the kernel log, which reaches back about 3,000 seconds, so uptime is
-  printed beside it. `cid` and `serial` are left unread, and GUIDs and the
-  Echo's serial are masked: the run sets `ANDROID_SERIAL` to the Echo it picks,
-  and the mask reads it.
+- Wear comes from the EXT_CSD, and from sysfs's `life_time` and
+  `pre_eol_info` only when that read fails: where both arrive they repeat the
+  same bytes, or show `0x00 0x00` beside an older card's reserved ones. The
+  erase count comes only from the kernel log, which reaches back about 3,000
+  seconds, so uptime is printed beside it. `cid` and `serial` are left
+  unread, and GUIDs and the Echo's serial are masked: the run sets
+  `ANDROID_SERIAL` to the Echo it picks, and the mask reads it.
 - The kernel log's mmc lines are its last 60, and the card's first line is
   read on its own, so a log that still reaches the boot says so even after
-  60 later lines.
+  60 later lines. A filesystem's `mounted filesystem with` line and its
+  `SELinux: initialized` line are left out: TWRP mounted `system_a` three
+  times in one biscuit's report, and those lines were 10 of its 28, enough on
+  a busier boot to push the card's errors past the 60. A mount that fails, or
+  a journal it replays, still shows.
 - Each answer the report parses into claims comes behind a marker of its own,
   because adb cuts the tail: `sgdisk`'s table, `/proc/partitions`, the `by-name`
   listing and the kernel log's two reads. One that does not arrive whole is
@@ -1031,11 +1111,14 @@ unlock's, not the stock bytes.
 
 ## The host
 
-- Python 3.9 or later, because stock macOS's `/usr/bin/python3` is 3.9.6. CI
-  runs its `--help` on that interpreter, and `tests/test_python_floor.py` checks
-  that the package uses no module, attribute or import 3.9.6 lacks.
-- The standard library only, so the script runs on stock macOS, Linux and
-  Windows. adb and fastboot are the only external tools.
+- Python 3.12 or later. Every documented way to run firebreak goes through
+  uvx, which downloads a Python where none that new is installed, on macOS,
+  Linux and Windows alike, so the floor costs a user one download at most.
+  3.9 and 3.10 are past their end of life, and 3.12 has security fixes until
+  October 2028. The floor was Apple's `/usr/bin/python3`, 3.9.6, before.
+- The standard library and three pinned dependencies, so one uvx command
+  runs it on macOS, Linux and Windows. adb and fastboot are the only external
+  tools.
 - A Python from the Microsoft Store writes under `%LOCALAPPDATA%` into its
   own `Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache`
   copy, and the processes it starts do not see that copy. Measured on Windows
@@ -1048,6 +1131,14 @@ unlock's, not the stock bytes.
   is under `WindowsApps`. It names `uvx --managed-python` or a python.org
   install. It does not name `py`: the launcher lists the Store
   Python too, and `py -3.13` ran it on that host.
+- uvx does not pass its own options to firebreak, so a run cannot see
+  `--managed-python`. A command that firebreak prints for a uvx run adds it
+  when `sys.base_prefix` is a uv-managed Python's folder, such as
+  `cpython-3.13.7-windows-x86_64-none`. uv can pick its own Python without
+  the option, and the option then picks the same Python. Measured on
+  Windows 11, 2026-11-24: with and without the option, uvx ran firebreak on
+  uv's 3.13.7 and the check matched. With `--no-managed-python` it ran on a
+  python.org 3.9 and the check did not match.
 - Do not pipe a `fastboot` read into `head`. The closed pipe stops the host
   part way through the transfer and leaves the rest of the device's answers
   queued, so the next command reads the previous one's output: after a cut
@@ -1288,6 +1379,12 @@ unlock's, not the stock bytes.
   whose shell predates that gets `adb kill-server` and the `sg` line. The `sg`
   line repeats the command as run, interpreter, path and flags included,
   because a bare relative path is wrong from another directory.
+- The process has `plugdev` when it is among its supplementary groups or is
+  its effective group. `sg plugdev` sets the effective group and leaves the
+  supplementary ones as they were, so a check of the supplementary groups
+  alone refused the very `sg` line it had printed. Found on 2026-11-28 by the
+  simulator's tests on GitHub's Ubuntu runners, which ran them under `sg
+  plugdev` after adding the runner user to the group.
 - Without the rules adb lists the Echo as `no permissions`. When that lasts 5
   seconds and nothing else listed is usable, the run stops and prints
   the same rules and commands. A shorter spell is udev still setting
@@ -1429,7 +1526,7 @@ unlock's, not the stock bytes.
   sends that message as the `FAIL` reason. The copy does not check length, so
   a message longer than the string it replaces overruns it. On a mismatch the
   payload formats `Expected %s` and `Actual %s` and passes them to the
-  function that sets the LED ring's colour, which does not use them. So no
+  function that sets the LED ring's color, which does not use them. So no
   route sends the device type to the host. This is read by disassembly of
   biscuit's v2.0.1 `fastbrick.img`, 2026-11-08. The payload region of
   `fastbrick-20221007.img` is byte for byte the same.
@@ -1509,6 +1606,10 @@ unlock's, not the stock bytes.
 - A flash that returns means the exploit did not start, so it is retried, up to
   10 times. A flash still running after 8 seconds means the exploit is running:
   the script stops fastboot and leaves the Echo to reach TWRP.
+- After 10 returns no other image is tried, because a wrong payload runs wrong
+  code. The bootrom does not care which LK is there, so a device with a test
+  point is pointed at `short`, with `--device` so that `short` can say where
+  the point is, and at its XDA thread when it has one.
 - `eMMC-RO` or `Device mismatch` means the payload refused, and the Echo is
   unchanged.
 - `fastbrick.img` unlocked a stock radar on its Fire OS 6 LK,
@@ -1650,11 +1751,11 @@ unlock's, not the stock bytes.
   given 8349 over it in 6 steps: 3 min 16 s and 4 min 16 s. On each, a
   marker file and `wpa_supplicant.conf`'s md5 survived, it was online after
   the boot, and `/sdcard` held no zip.
-- A slot with no Fire OS 6, as after the route from amonet v1.1.0, leaves
-  nothing to keep, so the run installs the target's build as
-  `--factory-reset` does. The OTA downloads in the background either way. A
-  read without its `build-ok` marker stops the run: a USB drop must not lead
-  to a wipe.
+- A slot with neither Fire OS 5 nor Fire OS 6 leaves nothing to keep, so the
+  run installs the target's build as `--factory-reset` does. A slot with Fire
+  OS 5 takes the move below, or stops. The OTA downloads in the background
+  either way. A read without its `build-ok` marker stops the run: a USB drop
+  must not lead to a wipe.
 - Patching in place keeps userdata, and `boot-root.zip`'s own
   `init.fosflags.sh` keeps adb on where stock's turns it off once the Echo is
   registered. Measured 2026-10-18 on stock 8149 set up in the Alexa app: 78 s
@@ -1670,13 +1771,24 @@ unlock's, not the stock bytes.
   `locked-` before the reboot. On 7.1.2, `/` is the slot's `system`, adbd
   reads `/adb_keys`, and `init.aosp.rc` restorecons it. Outside `/data`, the
   key survives `--factory-reset`.
-- The key is `~/.android/adbkey.pub`. adb 1.0.41 reads only `$HOME`, or the
-  Windows profile, not `ANDROID_USER_HOME` or `ANDROID_SDK_HOME`. With no key
-  yet, the run starts the adb server, which writes one.
+- The key is the public half of `~/.android/adbkey`, the private key the adb
+  server signs with. adb 1.0.41 reads only `$HOME`, or the Windows profile,
+  not `ANDROID_USER_HOME` or `ANDROID_SDK_HOME`. With no key yet, the run
+  starts the adb server, which writes one.
+- The run derives the public key from `adbkey` and does not read
+  `adbkey.pub`. adb 28.0.3, which Touch Portal ships, writes `adbkey` and no
+  `adbkey.pub`: measured on Windows 11, 2026-11-27, where adb 36.0.1 wrote
+  both. And an `adbkey.pub` left beside another computer's `adbkey` names a
+  key the server does not sign with, so a Dot locked to it would answer
+  `unauthorized`. The derived key is adb's own format: on a test key in the
+  PKCS#8 form adb writes, adb 28.0.3's as well, it matched `adb pubkey` byte
+  for byte. A key in any other form stops the run before it writes. Only the
+  base64 goes into `/adb_keys`; adbd reads a line up to its first space, so
+  `adb pubkey`'s `user@host` comment is left off.
 - TWRP's adbd is not locked, so another computer gets in through the gesture
   and TWRP, and its install replaces the key.
 - Measured on a donut, 2026-11-11, on 8349 and on 1895: `ro.adb.secure` 1,
-  `/adb_keys` equal to the Mac's key and labelled `adb_keys_file`. The Mac
+  `/adb_keys` equal to the Mac's key and labeled `adb_keys_file`. The Mac
   got a root shell over USB and Wi-Fi; a second adb server with a new key
   got `offline`.
 - Fire OS 6 has no Android framework: `/system` has no `framework` directory
@@ -1798,6 +1910,182 @@ unlock's, not the stock bytes.
   its bootrom, and the target run after that writes the chain its resume
   writes and continues from that TWRP like any other.
 
+### Install: Fire OS 5 to Fire OS 6, keeping the setup
+
+Read on 2026-11-15 from the OTAs, from the stock `/system` of biscuits
+5.5.5.4, 4315 and 8349, and measured the same day on one rooted 5.5.5.4 Dot,
+restored from its backup between runs. A whole run took 6 min 35 s, and 4315
+moved the setup in 37 s.
+
+- Amazon moves a Dot through one bridge. Its update server offers every Fire
+  OS 5 build 5.5.5.4, and 5.5.5.4 the build named `migrate-pill
+  (NS6555/4315)`, on biscuit and on radar. 4310 and 4313 are named that way
+  too, but the server offers only 4315. Its updater-script asserts
+  `ro.product.device` is `biscuit`, Fire OS 5's value, writes the other
+  slot's system, boot, LK and TEE and boot0, and does not touch userdata.
+- 5.5.5.4 prepares the setup. On every boot, `init.csm.project.rc` starts
+  `csm2puffin.sh`, which copies MAP's `map_data_storage_v2.db`, the Wi-Fi
+  configuration, the settings, the alarms and the smart home databases into
+  `/data/csm2puffin/original`. Then `csm2puffin` converts them into
+  `/data/csm2puffin/migrated`, `map.db` among them, and writes one
+  `status-reports/*Success` file per part. It also leaves
+  `original/rollback_required.txt`. On the rooted Dot, all 12 reports read
+  1 and `com.amazon.csm2puffin.INIT` read `MIGRATION_CSM_FINISH`.
+- 4315 finishes it. On its first boot, `csm2puffin.sh` sees
+  `rollback_required.txt`, runs `csm2puffin` and waits up to 50 seconds for
+  `migration_success.txt`. Then it copies `map.db` to
+  `/data/ace/kvstorage/map.db`, the registration, deletes `original` and
+  `migrated`, and sets `MIGRATION_PUFFIN_FINISH`. On failure it sets
+  `MIGRATION_PUFFIN_FAIL`, and its rollback service switches to the other
+  slot.
+- So without `--factory-reset`, a slot that holds Fire OS 5.5.5.4 takes that
+  path. firebreak writes 4315's boot and then its system to both slots,
+  installs `boot-root.zip` over them and blocks updates there, starts it, and
+  waits up to 10 minutes for `MIGRATION_PUFFIN_FINISH` and a non-empty
+  `map.db`. Then it restarts into TWRP and installs the target over userdata
+  as for an older Fire OS 6.
+- Both slots get 4315, because `boot-root.zip` patches both, and it stops
+  with `boot cmdline has no veritykeyid` on a boot image without that
+  argument. Fire OS 5's boot has none. Measured on 2026-11-27 on a Dot that
+  had only ever run Fire OS 5: slot b still held Fire OS 5's boot, and the zip
+  stopped there. After slot a was copied to slot b, the
+  zip passed and the run finished. A slot that holds 4315 with the setup
+  still to move gets 4315 in its other slot too before the zip, since an
+  earlier run may have written the active slot alone. Both were run on that
+  Dot from its Fire OS 5 backup the same day: from a run that had stopped at
+  the zip, the rerun wrote slot b and finished in 8 min 24 s. A fresh run
+  wrote both slots in 3 min and finished in 12 min 51 s. The other slot's Fire
+  OS 5 is no loss:
+  Fire OS 5 does not start on amonet v2.0.1's chain, which the run has
+  already written.
+- 4315's LK, TEE and preloader are not written. They would replace amonet's
+  chain, and 4315 runs rooted under amonet's LK: the 2026-11-06 restores
+  rooted 4310 to 4315 in place.
+- `boot-root.zip` goes on before 4315 first starts, for three reasons. Its
+  `init.fosflags.sh` keeps adb on, where stock turns it off once the Echo is
+  registered, and the migration registers it. Its root adb lets the run read
+  the migration's progress. And the update block stops `otad` taking 4315
+  to 8349 by itself mid-move. 4315's `otad` is in `/init.mt8163_amazon.rc`,
+  where that block looks, and its `update_engine` is `disabled` already.
+- With `otad` off, 4315 does not reach Alexa's cloud. Its `PuffinApp` waits
+  for setup to complete, and setup asks `otad` for updates every 20 s.
+  When `otad` was started by hand, 4315 connected and answered a request.
+  Its `RollbackHandler` then set `persist.puffin.verify_migration` to
+  `true`, and nothing was downloaded: `update_engine` is `disabled` and the
+  update hosts point at `127.0.0.1`.
+- 8349 needs that setup finished. Measured on 2026-11-16, twice from the
+  Fire OS 5 backup: when 4315 had not connected, 8349's first boot had no
+  wake word or earcon assets. Its setup went from `INITIALIZING` to
+  `DOWNLOADING_ASSETS`, downloaded them in 4 s, and then asked `otad` for
+  updates every 20 s. 8349's `otad` is off too, so setup never finished, the
+  cloud stayed `ACL_DISABLED` and the ring spun yellow. A reboot fixed it,
+  because the assets were then on disk: setup went straight to
+  `SETUP_COMPLETE` and the cloud connected 8 s later. A 4315 that had
+  connected first gave an 8349 that connected on its first boot.
+- So after the move, firebreak starts `otad` on 4315 and waits up to 5
+  minutes for `persist.puffin.verify_migration` to read `true`, then stops
+  `otad`. 4315 needs Wi-Fi and Alexa's cloud for that, so a Dot with neither
+  stops there, before 8349 is written. In TWRP the flag is
+  `/data/property/persist.puffin.verify_migration`, and a slot that already
+  holds 4315 without it gets the same step. Its `rollback_required.txt` is
+  gone, so the run starts 4315 for that and does not wait for a move.
+  Measured on the Dot from the Fire OS 5 backup, 2026-11-16: the step took
+  73 s and nothing was downloaded. 8349's first boot still passed through
+  `DOWNLOADING_ASSETS`, but found the assets on disk in 70 ms, and the cloud
+  connected 2 s later. The whole run took 7 min 06 s.
+- The move leaves `map.db` without `signature_algorithm`, and 8349 does not
+  reach Alexa's cloud without it. Its ring spins yellow. MAP writes that key
+  only when it stores a private key: on a registration, or on a reply to
+  `getDeviceCredentials`, which `tokend` asks for only when `map.db` has no
+  device name, and the move keeps the name. Amazon can also send a
+  credential transfer through the Dot's TODO queue, but 4315's queue held
+  nothing. MAP reads the key from 7577 on; 4315 to 6813 send
+  `SHA256WithRSA:1.0` as a constant. Amazon's server sends 4315 straight to
+  8349.
+- So in TWRP after the move, firebreak adds the key. It pulls `map.db`,
+  adds `SHA256WithRSA:1.0` or `SHA256WithECDSA:1.0` as the device key's type
+  says, the value 8349's `SHA256With%s:1.0` gives it, and writes it back
+  in place, so the owner and SELinux label stay. Neither Fire OS 6 nor TWRP
+  has `sqlite3`, so the edit runs on the computer. A slot that already holds
+  4315 gets the same step. On the Dot, 8349 connected 20 s after it started.
+- A `map.db-wal` or `map.db-journal` that is not empty beside it is pulled
+  too, each checked by md5. SQLite on the computer then does what the Echo
+  would on its next open: it applies the WAL's committed pages, and it rolls
+  a hot journal's unfinished change back. After the write the run deletes
+  them and `map.db-shm`, which SQLite rebuilds, on the Echo, where 8349 would
+  otherwise replay a stale one over the edit. A run
+  reaches TWRP with no checkpoint, so stopping on them could repeat on every
+  run. None was there after 4315 restarted on the Dot.
+- The check that the setup is ready runs while the Dot still runs rooted
+  Fire OS 5, before the reboot into TWRP. The chain written after that
+  reboot is amonet v2.0.1's, and Fire OS 5 does not start on it, so a check
+  that failed in TWRP would leave the Dot only an erase. It runs again in
+  TWRP, for an Echo that reached TWRP another way.
+- That check first waits up to 5 minutes for this boot's copy to end. Read
+  from 5.5.5.4's `csm2puffin.sh` on 2026-11-16: the script starts only on
+  `amazon.headless.BOOT_COMPLETED`, empties `status-reports`, starts the
+  `csm2puffin` service and sets `MIGRATION_CSM_FINISH` at once, before that
+  service has written anything. The reports from the boot before stay until
+  the script starts, and one minute after a boot only 6 of 12 were back. A
+  reboot then would leave `migrated` half written under old reports. So
+  the run waits for `com.amazon.csm2puffin.INIT` to read
+  `MIGRATION_CSM_FINISH` and `init.svc.csm2puffin` to read `stopped`.
+- So a run that finds the Dot already in its Fire OS 5 chain's TWRP, as
+  `backup` and `twrp` leave it, writes nothing there unless it passed the
+  check from Fire OS 5 itself or has `--factory-reset`. It stops and says to
+  run `reboot` first.
+- The check also hides `com.amazon.device.software.ota` and deletes
+  `/cache/recovery/command` and `/data/ota_package/*.bin`. A queued update
+  is 4315 itself, and TWRP could install it on its way in, LK, TEE and
+  preloader included. Both come after the question below, so an answer of no
+  leaves Fire OS 5 as it was.
+- Fire OS 5 other than 5.5.5.4 stops the run before its system and data are
+  written. Amazon's
+  route from it goes through 5.5.5.4 first, which firebreak does not do yet.
+  A 5.5.5.4 whose reports are missing, or not all 1, stops the run too.
+- radar stops the run on any Fire OS 5, before its system and data are
+  written. A run that reached TWRP through the bootrom has written the unlock
+  chain by then, so the next run needs `--factory-reset`. Amazon offers
+  radar its own 4315, but the route was measured only on biscuit. radar
+  runs amonet-radar's chain, and its 4315 and 5.5.5.4 were not read.
+- For these two stops, a run on a terminal asks first whether to erase the
+  Echo. A `yes` continues as `--factory-reset` from that point, so the
+  unlock chain is not written twice. Two users on Discord, who got only the
+  error, asked which command to run. `--force` does not answer the question,
+  because the erase loses the setup. Without a terminal, or on any other
+  answer, the run stops and prints the whole command with `--factory-reset`.
+- Each move is asked for first: `Type yes to continue`, or `--force`. It
+  takes two more boots and the 4315 write, where `--factory-reset` takes
+  neither.
+- A run stopped after the 4315 write finds 4315 in the slot. While
+  `rollback_required.txt` is still there, it starts 4315 again for the move
+  before the upgrade. Boot goes first because the run reads a slot's build
+  from its system: a run stopped between the two writes finds Fire OS 5 and
+  writes both again, where the other order would start 4315's system on
+  Fire OS 5's kernel.
+- Both waits on 4315 stop at once when the Echo comes back in TWRP after it
+  has left it. Measured on a Dot on 2026-11-16, powered from a laptop's USB
+  port while the laptop ran on battery: Fire OS 6 stopped reading its eMMC
+  16 to 33 s into a boot, as Wi-Fi and audio started, with `mmc0` timeouts,
+  a 3.3 V regulator error and `I/O error` on every `execve`. init restarted
+  into recovery once `servicemanager` had died 4 times, and the 10-minute
+  wait ran out with the Dot sitting in TWRP. TWRP read the same eMMC clean.
+  With the laptop on its charger the Dot booted again, and a run started
+  from that TWRP went on and passed. The TWRP the run restarted
+  from can still answer for a moment, so recovery counts only when
+  `/proc/uptime` is shorter than the time since the run began rooting 4315
+  in that TWRP: a recovery that started after it. Counting it only after
+  `adb get-state` had read `device` missed the crash itself. Measured on
+  the same Dot later that day: 4315 fell into recovery at 30 s, adb never
+  saw it booted, and the wait ran its full 10 minutes. The time is taken
+  before the read, so a slow reply cannot make the old TWRP look new. An
+  uptime that does not read as a number does not count.
+- Only a slot whose data shows the move takes these steps:
+  `rollback_required.txt` or `migration_success.txt` under `/data/csm2puffin`.
+  A 4315 that never ran Amazon's move, from `stock 4315` or on radar, is
+  upgraded like any older Fire OS 6. TWRP mounts `/data` for the read, and a
+  `/data` that does not mount stops the run.
+
 ## Back to stock: the stock target
 
 `firebreak stock <build>` returns an unlocked Echo to stock Fire
@@ -1814,7 +2102,8 @@ locked fastboot gets the fastbrick, and in any TWRP the restore runs.
   docs or the changelog record. `stock` asks before it restores a
   build that is not, because its LK, its fastbrick or its images have not run
   on hardware, and `--force` answers for it. Verified: every biscuit, radar
-  and donut build. 42 of biscuit's were verified on 2026-11-06, 14 of radar's on
+  and donut build. 42 of biscuit's were verified on 2026-11-06 and its 8888 on
+  2026-11-26, 14 of radar's on
   2026-11-07 and 25 of donut's on 2026-11-07 and 11-08, each in one run of
   `stock BUILD` then `unlock`, which
   [measurements.md](measurements.md#whole-run-timings) records. For a Fire OS
@@ -2091,6 +2380,25 @@ locked fastboot gets the fastbrick, and in any TWRP the restore runs.
   same image cleanly. A push that fails part way leaves a partial image, which
   the next try overwrites from its start, and the md5 read-back after the
   last push decides.
+- The rest of the write retries the same way, up to 3 times with a wait for
+  the Echo to reconnect. Its md5 reads, of the head and of the whole, end with
+  a marker of their own, so a cut answer is read again rather than taken for
+  different bytes: before, a drop during the first read rewrote a partition
+  that already held the image, about 240 s for `system`, and one during the
+  read-back stopped the run with "did not verify" after a write that may have
+  been whole. The flush is asked again until it answers `flushed`. A write
+  through `/tmp` pushes and runs `dd` again together, because a `dd` whose
+  answer was lost after its `rm` has no file left to read. The same bytes
+  written twice to the same sectors do no harm, and the read-back decides.
+  `restore` writes boot0 and boot1 its own way, from a copy in `/tmp` that
+  the write leaves in place, so a read-back that answers with the wrong hash
+  writes that copy again, up to 3 times, before it stops with "did not
+  verify".
+- Each of those md5 reads waits 30 s plus its size at 5 MiB/s, well under the
+  18 MiB/s a read-back ran at on bryce. A fixed 300 s gave the 1 MiB head
+  minutes it never needs, and a multi-GiB `userdata` read-back too little: at
+  18 MiB/s, 4 GiB takes about 230 s. `md5sum` prints only at the end, so the
+  wait cannot watch the read's progress.
 - boot0 is the one write whose read-back names the node it wrote, so there a
   regular file would match itself and pass. Hence the check that it is a block
   device. For the same reason the cleared header is counted twice, bytes read
@@ -2309,7 +2617,7 @@ either amonet v1.1.0 TWRP, and amonet v1.1.0's from v2.0.0's TWRP.
   its installer writes both, and so does the fastbrick, measured on a Dot read
   the moment its TWRP came up from stock. Every cached stock LK is 241664 or
   245760 bytes on Fire OS 6, and 360448 or 364544 on Fire OS 5, against amonet's
-  359744 and 372368, so none can match. The check is defence in
+  359744 and 372368, so none can match. The check is defense in
   depth, not a fix for a reachable failure.
 - The probe waits for `mtp` on every TWRP, not only amonet v1.1.0's. adb
   answers first, and the switch to `mtp,adb` re-enumerates USB, so a stage
@@ -2389,6 +2697,12 @@ either amonet v1.1.0 TWRP, and amonet v1.1.0's from v2.0.0's TWRP.
   lists `0bb4:0c01` and `fastboot devices` does not, on two checks 10 s apart.
   Windows lists a new device before its driver binds, so one check is not
   enough. Each check starts PowerShell, so it runs at most every 10 s.
+  The wait for an Echo to name its device warns the same way, and the wait
+  for amonet's fastboot after a bootrom write stops with it rather than
+  saying the Echo did not come back. A user's Dot on Windows 11 sat in
+  amonet's fastboot, its ring a rainbow, through three such waits, with
+  `0bb4:0c01` listed and `fastboot devices` empty, and was taken back
+  through the bootrom each time.
 - Windows bound adb (`1949:0110` and Fire OS 6's `0e8d:201c`, by its interface
   class through its own `winusb.inf`) and v1.1.0's TWRP (`18d1:4ee2`) itself.
   TWRP 3.7.0_9-bboeN is untried on Windows. macOS and Linux need no driver.
@@ -2483,6 +2797,10 @@ either amonet v1.1.0 TWRP, and amonet v1.1.0's from v2.0.0's TWRP.
   unlocks and downgrades. The built image matched `system_a` after a
   `twrp install` in every MiB that the root's own edits and ext4's mount
   metadata leave alone.
+- Each command in the list gives a count of block numbers, then that many
+  numbers in start and end pairs. A count that does not match, or an odd one,
+  stops the build: an odd one would leave its last number out of the image.
+  All four cached OTAs with a transfer list pass the check.
 - It is built as 128 MiB slices, each its own gzip member, because a
   concatenation of members is one stream to any decompressor. So one cache
   serves both routes below.
@@ -2635,6 +2953,31 @@ either amonet v1.1.0 TWRP, and amonet v1.1.0's from v2.0.0's TWRP.
   tries, and stops 60 seconds after the first. Measured again on a Dot from
   Windows 11, writing 5.5.5.4 from bboe2: the first try failed and the second,
   1 second later, hid it.
+
+#### No payload check before the erase
+
+`bootrom` erases boot0, or clears its header, before amonet's payload has
+read the eMMC. Only the bootrom runs that payload, and a Dot with a preloader
+in boot0 does not stay in its bootrom. A check through the preloader instead
+was tried, and the preloader refuses it.
+
+- amonet v2 can load its payload a second way: as `pl.bin`, at `0x40001000`,
+  through the preloader's `send_da` and `jump_da`. Its own `prepare()` does
+  that only for a preloader that names itself `PWNED`.
+- Measured on a Dot on 2026-11-25, its boot0 exactly v2.0.1's
+  `bin/preloader.img`, on rooted 8349. After `adb reboot` the preloader showed
+  `0e8d:2000` at 5.2 s, as `MediaTek` `MT65xx Preloader`, and a handshake
+  landed 60 ms later. `send_da` echoed its arguments and took all 20,308 bytes
+  of `pl.bin` with a signature length of 0, then answered `20 01`, not
+  `00 00`. The preloader v2.0.1 writes wants a signed download agent.
+- After that refusal the preloader stayed on `0e8d:2000` for minutes, never
+  started LK and stopped reading USB, so a `write32` to the watchdog blocked.
+  Nothing over USB ended it. A power cycle did, and the Dot booted its 8349
+  as before. So even where such a check could run, one that failed would cost
+  a power cycle.
+- The `bootrom` prompt says what the erase depends on instead: only amonet's
+  payload can write a preloader back, and an eMMC that payload cannot reach
+  keeps the Echo in its bootrom.
 
 #### What is measured on a Dot
 
@@ -3313,7 +3656,7 @@ went, each for a reason worth keeping:
   holding, which the gesture had just said, and the progress line `waiting for
   the bootrom` appears directly below it. `waiting_line` returns an empty
   string there and the route prints nothing, where amonet's devices keep
-  theirs: it names the ring colours, which is a reading nothing else carries.
+  theirs: it names the ring colors, which is a reading nothing else carries.
 - `This Echo is in amonet's fastboot` on an Echo whose fastboot is not
   amonet's. `exploit_name` reads `kamakiri` for a device in `KAMAKIRI_UNLOCKS`
   and `amonet` for the rest, matching the step label beside it. The fastboot
@@ -3377,7 +3720,7 @@ which is biscuit's route: there a stock Echo's unlock starts in its own
 fastboot. A kamakiri unlock starts in the bootrom and never visits fastboot,
 so both prompts now read `short_gesture` for any device in `KAMAKIRI_UNLOCKS`,
 and the line they wait on names the bootrom and says to keep holding. The
-colour is left out because no reading on a donut says what its ring does
+color is left out because no reading on a donut says what its ring does
 there.
 
 A stock donut can land in fastboot from the hold. On 2026-11-04, from a donut

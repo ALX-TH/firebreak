@@ -75,8 +75,8 @@ def test_a_write_with_no_terminal_to_ask_at_names_force(
 @pytest.mark.parametrize(
     argnames=("program_path", "want"),
     argvalues=[
-        ("/src/firebreak/__main__.py", "Run python3 -m firebreak stock again."),
-        ("/home/me/.local/bin/firebreak", "Run firebreak stock again."),
+        ("/src/firebreak/__main__.py", "Run `python3 -m firebreak stock` again."),
+        ("/home/me/.local/bin/firebreak", "Run `firebreak stock` again."),
     ],
 )
 def test_again(
@@ -93,9 +93,9 @@ def test_asked_for_names_the_report_as_this_run_was_started(
     monkeypatch.setattr(name="argv", target=sys, value=["/src/firebreak/__main__.py"])
     monkeypatch.setattr(name="executable", target=sys, value="/usr/bin/python3")
     said = ui.asked_for()
-    assert "run python3 -m firebreak report and paste" in said
-    assert "#echo-support in the 0x7E Labs Discord" in said
-    assert "python3 -m firebreak write-test then tells" in said
+    assert "run `python3 -m firebreak report` and paste both this run's output" in said
+    assert "#firebreak-support in the 0x7E Labs Discord" in said
+    assert "`python3 -m firebreak write-test` then tells" in said
 
 
 def test_clock() -> None:
@@ -187,7 +187,7 @@ def test_explained_says_to_replug_into_another_port_while_boot0_is_empty(
     note = " ".join(
         ui.explained(error=ui.FatalError(message="stopped", prefix="")).split()
     )
-    assert f"unplug the {ui.title()}, run firebreak stock again, then plug" in note
+    assert f"unplug the {ui.title()}, run `firebreak stock` again, then plug" in note
     assert "into another USB port. A USB 3 port on the computer itself" in note
 
 
@@ -196,19 +196,31 @@ def test_invocation_names_uvx_for_a_uvx_run(*, monkeypatch: pytest.MonkeyPatch) 
         name="argv", target=sys, value=["/c/archive-v0/x/bin/firebreak"]
     )
     monkeypatch.setattr(name="prefix", target=sys, value="/c/uv/archive-v0/x")
-    assert ui.invocation(options=["report"]) == "uvx firebreak@latest report"
+    monkeypatch.setattr(name="base_prefix", target=sys, value="/usr")
+    assert ui.invocation(options=["report"]) == "`uvx firebreak@latest report`"
+    monkeypatch.setattr(
+        name="base_prefix",
+        target=sys,
+        value="/c/uv/python/cpython-3.13.12-windows-x86_64-none",
+    )
+    assert (
+        ui.invocation(options=["report"])
+        == "`uvx --managed-python firebreak@latest report`"
+    )
     monkeypatch.setattr(name="prefix", target=sys, value="/home/me/.venv")
-    assert ui.invocation(options=["report"]) == "firebreak report"
+    assert ui.invocation(options=["report"]) == "`firebreak report`"
 
 
 def test_mark_falls_back_to_ascii(*, monkeypatch: pytest.MonkeyPatch) -> None:
     assert ui.mark() == "✅"
+    assert ui.mark(failed=True) == "❌"
     monkeypatch.setattr(
         name="stdout",
         target=sys,
         value=io.TextIOWrapper(buffer=io.BytesIO(), encoding="ascii"),
     )
     assert ui.mark() == "done"
+    assert ui.mark(failed=True) == "fail"
 
 
 def test_paint(*, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,6 +278,15 @@ def test_progress_leaves_out_a_count_it_cannot_know(
     assert lines[0].startswith("writing and reading cache")
     assert "/" not in lines[0]
     assert "?" not in lines[1]
+
+
+def test_progress_marks_a_failed_step(*, capsys: pytest.CaptureFixture[str]) -> None:
+    ui.PROGRESS.steps = None
+    ui.PROGRESS.begin(label="reading")
+    ui.PROGRESS.end(failed=True)
+    lines = capsys.readouterr().out.splitlines()
+    assert "❌   0s" in lines[1]
+    assert "✅" not in lines[1]
 
 
 def test_progress_not_a_tty(*, capsys: pytest.CaptureFixture[str]) -> None:
@@ -440,6 +461,7 @@ def test_upgrade_always_offers_uvx(
 ) -> None:
     monkeypatch.setattr(name="argv", target=sys, value=[argv])
     monkeypatch.setattr(name="prefix", target=sys, value=prefix)
+    monkeypatch.setattr(name="base_prefix", target=sys, value="/usr")
     assert ui.upgrade() == said
 
 

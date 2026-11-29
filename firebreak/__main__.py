@@ -93,6 +93,10 @@ Rortiz2 also wrote amonet-radar and kamakiri-donut, the unlocks for the Echo
 (2nd Generation) and the Echo Dot (3rd Generation).
   https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/
   https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/
+Rortiz2 takes support for that work.
+  https://www.paypal.com/paypalme/R0rt1z2/
+  https://ko-fi.com/r0rt1z2
+  https://github.com/sponsors/R0rt1z2
 AntiEngineer helped find the pins and bring up UART on a Dot.
 topjohnwu wrote Magisk, which roots Fire OS 5.
   https://github.com/topjohnwu/Magisk
@@ -110,7 +114,7 @@ FACTORY_RESETS = {
     if isinstance(target.installs, FireOs6) and target.unlock
 }
 NO_WAIT = "--no-wait"
-NS_VERSION = re.compile(pattern=r"-NS(\d)(\d)(\d)(\d)(\d*)_")
+NS_VERSION = re.compile(pattern=r"-NS(\d{4})(\d*)_")
 REPORT = "report"
 RESTORE = "restore"
 SURVEY = "survey"
@@ -226,7 +230,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-wait",
         "--verbose",
     ]
-    rooting = ["--factory-reset", "--no-update-check", "--verbose"]
+    rooting = ["--factory-reset", "--force", "--no-update-check", "--verbose"]
     every = sorted({"--credits", "--device", *navigating, *restoring, *rooting})
     uses = {
         BACKUP: navigating,
@@ -527,7 +531,10 @@ def fireos_version(*, build: str, name: str) -> str:
     found = NS_VERSION.search(name)
     if found is None:
         return build.partition("-")[0]
-    return ".".join(digit for digit in found.groups() if digit)
+    base, patch = found.groups()
+    # Amazon dots out a four-digit codename, NS6575 as 6.5.7.5, but names a
+    # fifth digit as a patch on the undotted base, NS65751 as 6575.1.
+    return f"{base}.{patch}" if patch else ".".join(base)
 
 
 def imply_cannoli(parser: argparse.ArgumentParser, options: argparse.Namespace) -> None:
@@ -718,7 +725,7 @@ def parsed() -> argparse.Namespace:
         SURVEY: set(),
         TWRP: {"force"},
         WRITE_TEST: set(),
-    }.get(options.command, {"factory_reset"})
+    }.get(options.command, {"factory_reset", "force"})
     if laser_options(parser, options):
         takes = {"device", "force"}
     elif cannoli_options(parser, options):

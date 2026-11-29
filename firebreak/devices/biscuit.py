@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 
 from firebreak.cache import Download
+from firebreak.devices.authors import RORTIZ2
 from firebreak.layouts import BootMovedLayout, StockLayout
 from firebreak.plugin import (
     BOOT0,
@@ -294,6 +295,11 @@ BUILDS = {
         sha256="7603f0333a1683e56528debec1658a50c2fe0151338052af9f161f244ae7b64b",
         verified=True,
     ),
+    "8888": cdn_ota(
+        path="2026/11/25/27d3ea77-29b7-49b2-8b46-be581c9af0c6/update-kindle-biscuit_puffin-NS65751_user_8888_0013759592580.bin",
+        sha256="9c6cda9fcad6dd5cc267bdcbf8fcb0b1db245fe34ef92b3f8b323a3f6cc44238",
+        verified=True,
+    ),
 }
 DEFAULT_BUILD = "8349"
 FASTBOOT_MODE = (
@@ -310,9 +316,11 @@ FLASH_BBOE_TWRP = FastbootFlash(
 )
 PAYLOAD_SEEK = 223207
 SHORT_GESTURE = (
-    "Open the base and short the eMMC data line at the passives beside R60,"
-    " as Andy Goetz's teardown shows, then plug the cable in with the short"
-    " held. https://andygoetz.org/blog/2022/05/echo-dot-v2-dumping-emmc/"
+    "Open the base, as Andy Goetz's teardown shows, and lift the shield's lid"
+    " off the eMMC. Short the passive between R60 and C52, beside the eMMC, to"
+    " the shield frame, then plug the cable in with the short held. Do not use"
+    " C52, which is a capacitor."
+    " https://andygoetz.org/blog/2022/05/echo-dot-v2-dumping-emmc/"
 )
 STOCK_LAYOUT = StockLayout(partitions=16)
 
@@ -325,6 +333,7 @@ BISCUIT = Device(
     name="biscuit",
     product="BISCUIT",
     short_gesture=SHORT_GESTURE,
+    thread="https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/",
     title="Echo Dot (2nd Generation)",
 )
 V1_1_0_SOURCE = Download(
@@ -337,6 +346,7 @@ V1_1_0_SOURCE = Download(
     url="https://xdaforums.com/attachments/amonet-biscuit-v1-1-0-zip.6331296/",
 )
 UNLOCK_TO_FIREOS5 = Unlock(
+    author=RORTIZ2,
     device=BISCUIT,
     family="amonet",
     files={"twrp": BBOE_RECOVERY},
@@ -413,6 +423,7 @@ WRITE_KAERU = Write(image="bin/biscuit-kaeru.bin", label="write kaeru", target="
 
 
 UNLOCK_TO_FIREOS6 = Unlock(
+    author=RORTIZ2,
     device=BISCUIT,
     family="amonet",
     fastbricks={
@@ -512,7 +523,8 @@ CONFIG = DeviceConfig(
             installs=FireOs6(build=DEFAULT_BUILD),
             name=FIREOS6,
             summary=f"boot-root.zip's root adb on Fire OS 6 {DEFAULT_BUILD}, installed"
-            " over an older Fire OS 6 if need be, which keeps the Dot's setup;"
+            " over an older Fire OS 6, or over Fire OS 5.5.5.4 through Amazon's"
+            " bridge build 4315, if need be, which keeps the Dot's setup;"
             " with --factory-reset, Fire OS 6"
             f" {DEFAULT_BUILD} with TWRP {V2_0_1_TWRP_VERSION}, with the Dot"
             " erased.",

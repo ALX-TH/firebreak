@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from firebreak import bootrom_step, ui
+from firebreak import bootrom_step, identify, ui
 from firebreak.amonet.payload import BLOCK_SIZE, PAYLOAD_MAGIC, Command
 from firebreak.android import gpt
 from firebreak.bootrom import USER_AREA_SIGNATURE
@@ -31,8 +31,7 @@ from firebreak.ui import FatalError, explained
 
 if TYPE_CHECKING:
     import pathlib
-
-    from typing_extensions import Self
+    from typing import Self
 
 ACTIONS = (
     Action(data=b"h", kind="ClearBoot0Header", label="clear", length=1, offset=0),
@@ -416,12 +415,17 @@ def test_a_dead_emmc_with_the_short_on_blames_the_short(*, rig: Rig) -> None:
     assert rig.written == []
 
 
-def test_a_dot_whose_bootloaders_name_no_product_stops_the_run(*, rig: Rig) -> None:
+def test_a_dot_whose_bootloaders_name_no_product_stops_the_run(
+    *, monkeypatch: pytest.MonkeyPatch, rig: Rig
+) -> None:
+    monkeypatch.setattr(
+        name="argv", target=bootrom_step.sys, value=["firebreak", "unlock"]
+    )
     rig.lks = dict.fromkeys(LK_FIRST.values(), bytes(512))
     bootrom_step.SESSION.short = True
     with pytest.raises(FatalError, match="neither lk_a nor lk_b") as caught:
         step(rig=rig)
-    assert "firebreak report and paste" in " ".join(
+    assert "firebreak report` and paste" in " ".join(
         explained(error=caught.value).split()
     )
     assert rig.written == []
@@ -470,6 +474,55 @@ def test_a_fastboot_check_that_times_out_is_tried_again(
     )
     monkeypatch.setattr(name="sleep", target=bootrom_step.time, value=lambda _: None)
     bootrom_step.await_amonet_fastboot(little_kernel=AMONET_V1_1_0_LK)
+
+
+@pytest.mark.parametrize(
+    ("setup", "why"),
+    [
+        (
+            "table",
+            "its partition table could not be read: read timed out",
+        ),
+        ("empty", "its partition table could not be read: OSError"),
+        ("lk_b", "its lk_b could not be read: read timed out"),
+        ("missing", "its partition table has no lk_a"),
+        ("area", "its user area did not read as itself"),
+    ],
+)
+def test_a_flash_read_that_fails_says_why_it_names_no_echo(
+    *,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    rig: Rig,
+    setup: str,
+    why: str,
+) -> None:
+    live = Live(port=Connection(name="/dev/one"), rig=rig)
+    read = bootrom_step.bootrom.read
+
+    def fails(*, first: int, **rest: object) -> bytes:
+        if setup == "empty":
+            raise OSError
+        if setup == "table" or first == LK_FIRST.get(setup):
+            message = "read timed out"
+            raise OSError(message)
+        return read(first=first, **rest)
+
+    monkeypatch.setattr(name="read", target=bootrom_step.bootrom, value=fails)
+    if setup == "missing":
+        monkeypatch.setattr(
+            name="partition_map", target=bootrom_step, value=lambda **_: {}
+        )
+    if setup == "area":
+        monkeypatch.setattr(
+            name="switched", target=bootrom_step.bootrom, value=lambda **_: False
+        )
+    assert bootrom_step.payload_device(live=live) is None
+    out = capsys.readouterr().out
+    ended = out.splitlines()[1]
+    assert "reading which Echo this is" in ended
+    assert "❌" in ended
+    assert f"was not read: {why}." in " ".join(out.split())
 
 
 def test_a_foreign_bootloader_in_lk_b_alone_stops_the_run(*, rig: Rig) -> None:
@@ -872,11 +925,44 @@ def test_a_torn_table_is_left_to_the_plan_without_reading_an_lk(
 
 
 def test_a_torn_table_names_no_echo(
-    *, monkeypatch: pytest.MonkeyPatch, rig: Rig
+    *,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    rig: Rig,
 ) -> None:
     live = Live(port=Connection(name="/dev/one"), rig=rig)
     monkeypatch.setattr(name="gpt_intact", target=bootrom_step, value=lambda **_: False)
     assert bootrom_step.payload_device(live=live) is None
+    assert "was not read: its partition table failed its checksums." in " ".join(
+        capsys.readouterr().out.split()
+    )
+
+
+def test_a_wait_for_amonet_s_fastboot_names_a_missing_driver(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(name="monotonic", target=identify.time, value=lambda: clock[0])
+    monkeypatch.setattr(
+        name="fastboot_driver_missing",
+        target=identify,
+        value=lambda: True,
+    )
+    monkeypatch.setattr(name="in_fastboot", target=bootrom_step, value=lambda: False)
+    monkeypatch.setattr(
+        name="sleep",
+        target=bootrom_step.time,
+        value=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+    monkeypatch.setattr(
+        name="argv", target=bootrom_step.sys, value=["firebreak", "unlock"]
+    )
+    with pytest.raises(
+        bootrom_step.FatalError, match="so its driver is missing"
+    ) as raised:
+        bootrom_step.await_amonet_fastboot(little_kernel=AMONET_V1_1_0_LK)
+    assert raised.value.message.endswith(" After that, run `firebreak unlock` again.")
+    assert clock[0] < 60
 
 
 def test_keep_trying_with_the_short_on_warns_and_waits_on(
@@ -926,7 +1012,9 @@ def test_the_bootrom_unlock_downloads_nothing_and_keeps_every_step() -> None:
     ]
     assert len(unlock.plan) == len(whole)
     swapped = [
-        (before, after) for before, after in zip(whole, unlock.plan) if before != after
+        (before, after)
+        for before, after in zip(whole, unlock.plan, strict=True)
+        if before != after
     ]
     assert [after.image for _, after in swapped] == ["bin/twrp.img"]
     assert unlock.version == "1.1.0"

@@ -5,6 +5,7 @@ import dataclasses
 import enum
 import os
 import pathlib
+import re
 import shlex
 import sys
 import textwrap
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, NoReturn, TextIO
 if TYPE_CHECKING:
     from firebreak.plugin import Device
 
+ANSI_ESCAPE = re.compile(pattern=r"\033\[[0-9;]*[A-Za-z]")
 ARGUMENTS = argparse.Namespace(build="", factory_reset=False, target="", verbose=False)
 BOOT0_EMPTY = (
     "boot0 may hold no preloader until the last step, so an Echo that restarts"
@@ -22,19 +24,24 @@ BOOT0_EMPTY = (
     " and firebreak takes it from there by itself when it runs again on this"
     " computer"
 )
+MANAGED_PYTHON = re.compile(pattern=r"cpython-\d[^-]*-[^-]+-[^-]+-[^-]+")
 MINUTE = 60
 MOST_RELIABLE = (
     "A USB 3 port on the computer itself, with nothing else on it, is the most"
     " reliable."
 )
+ON_CLIPBOARD = (
+    "Everything after the line that asks for help is on your clipboard. Paste"
+    " it in #firebreak-support with the output of the run that failed."
+)
 RELEASES = "https://github.com/bboe/firebreak/releases/latest"
 SPINNER = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"
 SUPPORT = (
     "If you are troubleshooting a problem and would like help, please stop by"
-    " #echo-support in the 0x7E Labs Discord,"
-    " https://discord.gg/huE5XhWbsz, and paste everything below."
+    " #firebreak-support in the 0x7E Labs Discord,"
+    " https://discord.gg/huE5XhWbsz, and paste both the output of the run that"
+    " failed and everything below."
 )
-UVX = ["uvx", "firebreak@latest"]
 WAIT = 600
 
 
@@ -89,7 +96,7 @@ class Progress:
         digits = max(2, len(total))
         return f"[{self.step:>{digits}}/{total:>{digits}}] "
 
-    def end(self, *, skipped: bool = False) -> None:
+    def end(self, *, failed: bool = False, skipped: bool = False) -> None:
         if not self.open:
             return
         self.open = False
@@ -97,7 +104,7 @@ class Progress:
         took = "skip" if skipped else self.seconds()
         total = f"{since(start=self.t0)} total"
         stamp = f"{clock()} " if ARGUMENTS.verbose else ""
-        show(text=f"{back}{stamp}{self.line}{mark()} {took} {total:>13}")
+        show(text=f"{back}{stamp}{self.line}{mark(failed=failed)} {took} {total:>13}")
 
     def halt(self) -> bool:
         if not self.ticker:
@@ -147,11 +154,13 @@ class Session:
     fastboot: bool = False
     hardware_code: int | None = None
     held: bool = False
+    migration_confirmed: bool = False
     named: str = ""
     no_wait: bool = False
     probing: bool = False
     raw_usb: bool = False
     read_flash: bool = False
+    record: list[str] | None = None
     short: bool = False
     shown: Kind | None = None
     system_lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
@@ -163,7 +172,7 @@ SESSION = Session()
 
 
 def again() -> str:
-    return f"Run {invocation(options=sys.argv[1:])} again."
+    return f"Run {this_command()} again."
 
 
 def amonet_has_no_fastboot() -> str:
@@ -176,9 +185,10 @@ def amonet_has_no_fastboot() -> str:
 def asked_for() -> str:
     return (
         f"If it fails the same way, run {invocation(options=['report'])} and"
-        " paste what it prints in #echo-support in the 0x7E Labs Discord,"
-        f" https://discord.gg/huE5XhWbsz: it says what this {title()}'s eMMC"
-        f" and partitions are. {invocation(options=['write-test'])} then tells"
+        " paste both this run's output and what the report prints in"
+        " #firebreak-support in the 0x7E Labs Discord,"
+        f" https://discord.gg/huE5XhWbsz: the report says what this {title()}'s"
+        f" eMMC and partitions are. {invocation(options=['write-test'])} then tells"
         " a failing card from a failing cable."
     )
 
@@ -251,16 +261,17 @@ def invocation(*, options: list[str]) -> str:
     if command == ["firebreak"] and any(
         part.startswith("archive-v") for part in pathlib.Path(sys.prefix).parts
     ):
-        command = UVX
-    return shlex.join(split_command=[*command, *options])
+        command = uvx()
+    return f"`{shlex.join(split_command=[*command, *options])}`"
 
 
-def mark() -> str:
+def mark(*, failed: bool = False) -> str:
+    sign = "\u274c" if failed else "\u2705"
     try:
-        "\u2705".encode(encoding=sys.stdout.encoding or "ascii")
+        sign.encode(encoding=sys.stdout.encoding or "ascii")
     except (LookupError, UnicodeEncodeError):
-        return "done"
-    return "\u2705"
+        return "fail" if failed else "done"
+    return sign
 
 
 def overwriting(*, text: str, width: int) -> str:
@@ -286,7 +297,7 @@ def program() -> list[str]:
 
 def replug() -> str:
     return (
-        f"unplug the {title()}, run {invocation(options=sys.argv[1:])} again,"
+        f"unplug the {title()}, run {this_command()} again,"
         f" then plug the {title()} into another USB port. {MOST_RELIABLE}"
     )
 
@@ -303,10 +314,15 @@ def say(*, text: str) -> None:
 
 
 def show(*, kind: Kind = Kind.INFO, text: str, **options: str | bool) -> None:
+    whole = SESSION.record is not None and options.get("end", "\n") == "\n"
     if SESSION.shown not in {None, kind}:
         print()
+        if whole:
+            SESSION.record.append("")
     SESSION.shown = kind
     print(text, **options)
+    if whole:
+        SESSION.record.append(ANSI_ESCAPE.sub(repl="", string=text))
 
 
 def since(*, start: float) -> str:
@@ -335,6 +351,10 @@ def stop(*, error: FatalError) -> NoReturn:
     raise SystemExit(text)
 
 
+def this_command() -> str:
+    return invocation(options=sys.argv[1:])
+
+
 def title() -> str:
     if ARGUMENTS.target:
         return ARGUMENTS.target.device.title
@@ -344,7 +364,13 @@ def title() -> str:
 
 
 def upgrade() -> tuple[str, str]:
-    return "run", shlex.join(split_command=UVX)
+    return "run", shlex.join(split_command=uvx())
+
+
+def uvx() -> list[str]:
+    if MANAGED_PYTHON.fullmatch(string=pathlib.Path(sys.base_prefix).name):
+        return ["uvx", "--managed-python", "firebreak@latest"]
+    return ["uvx", "firebreak@latest"]
 
 
 def warn(*, text: str) -> None:

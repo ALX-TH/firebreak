@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import hashlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -18,7 +20,22 @@ if TYPE_CHECKING:
     import pathlib
     from collections.abc import Callable, Iterator
 
-ADB_KEY = b"QAAAAtest firebreak@host\n"
+ADB_KEY = (
+    b"QAAAADMzMzMFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPr/////////////////////////////////"
+    b"////////////////////////////////////////////////////////////////////////"
+    b"////////////////////////////////////////////////////////////////Zf//////"
+    b"////////////////////////////////////////////////////////////////////////"
+    b"////////////////////////////////////////////////////////////////////////"
+    b"//////////////////+bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAA="
+    b"\n"
+)
+ADB_KEY_E = 3
+ADB_KEY_P = (1 << 1024) - 1
+ADB_KEY_Q = (1 << 1024) - 5
 DEFINED = {(usbdl, "mediatek_ports")}
 FIT_D = int(
     "83770612396893488838889438817013918313809550743219158826828690993812"
@@ -39,6 +56,10 @@ FIT_KEY = (
     65537,
 )
 FIT_SALT = b"firebreak's test salt" + bytes(11)
+NEEDS_SH = pytest.mark.skipif(
+    condition=sys.platform == "win32" or shutil.which("sh") is None,
+    reason="the device's shell snippets need a POSIX sh and its tools",
+)
 REAL_USB_DEVICES = identify.usb_devices
 
 
@@ -178,8 +199,8 @@ class FitTree:
 
 @pytest.fixture(autouse=True)
 def adb_home(*, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
-    key = tmp_path / "adbkey.pub"
-    key.write_bytes(data=ADB_KEY)
+    key = tmp_path / "adbkey"
+    key.write_bytes(data=adb_private_key())
     monkeypatch.setattr(name="HOST_KEY", target=fireos, value=key)
 
 
@@ -211,8 +232,8 @@ def no_real_cache(*, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) ->
         ):
             if hasattr(module, attribute) and (module, attribute) not in DEFINED:
                 monkeypatch.setattr(name=attribute, target=module, value=value)
-    monkeypatch.setenv(name="HOME", value=str(tmp_path / "real-home"))
-    monkeypatch.setenv(name="USERPROFILE", value=str(tmp_path / "real-home"))
+    home(monkeypatch=monkeypatch, value=str(tmp_path / "real-home"))
+    monkeypatch.setenv(name="SSH_CONNECTION", value="no real clipboard")
     monkeypatch.setattr(name="get", target=cache.webbrowser, value=real_browser)
 
 
@@ -240,6 +261,29 @@ def real_usb_devices(*, monkeypatch: pytest.MonkeyPatch) -> None:
 def acquire_replies() -> bytes:
     return reply_write(
         address=gcpu.BASE + gcpu.Register.CONTROL, words=gcpu.ACQUIRE_VALUES
+    )
+
+
+def adb_private_key() -> bytes:
+    p, q, e = ADB_KEY_P, ADB_KEY_Q, ADB_KEY_E
+    d = pow(e, -1, (p - 1) * (q - 1))
+    rsa = der(
+        body=b"".join(
+            integer(value=value)
+            for value in (0, p * q, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p))
+        ),
+        tag=0x30,
+    )
+    info = der(
+        body=integer(value=0)
+        + der(body=bytes.fromhex("06092a864886f70d0101010500"), tag=0x30)
+        + der(body=rsa, tag=0x04),
+        tag=0x30,
+    )
+    return (
+        b"-----BEGIN PRIVATE KEY-----\n"
+        + base64.encodebytes(info)
+        + b"-----END PRIVATE KEY-----\n"
     )
 
 
@@ -272,6 +316,14 @@ def clear_replies() -> bytes:
         )
         + clear_input_replies()
     )
+
+
+def der(*, body: bytes, tag: int) -> bytes:
+    size = len(body)
+    if size < 0x80:
+        return bytes([tag, size]) + body
+    count = (size.bit_length() + 7) // 8
+    return bytes([tag, 0x80 | count]) + size.to_bytes(count, "big") + body
 
 
 def fit_image(payload: bytes, *, private: int = FIT_D, stock: bytes) -> bytes:
@@ -368,6 +420,15 @@ def function_replies(*, status: int) -> bytes:
             words=(gcpu.Interrupt.BOTH,),
         )
     )
+
+
+def home(*, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv(name="HOME", value=value)
+    monkeypatch.setenv(name="USERPROFILE", value=value)
+
+
+def integer(*, value: int) -> bytes:
+    return der(body=value.to_bytes(value.bit_length() // 8 + 1, "big"), tag=0x02)
 
 
 def no_real_ports() -> dict[str, int | None]:

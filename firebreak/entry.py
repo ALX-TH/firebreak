@@ -39,6 +39,7 @@ from firebreak.ui import (
     confirm,
     passed,
     say,
+    this_command,
     title,
 )
 from firebreak.unlock import (
@@ -76,6 +77,10 @@ HARDWARE_CODES = {
 LOCKED_FASTBOOTS = frozenset({State.STOCK_FASTBOOT, State.STOCK_FIREOS5_FASTBOOT})
 LOCKED = frozenset({State.STOCK_BOOTED, *LOCKED_FASTBOOTS})
 NAMELESS = frozenset({State.BOOTROM, State.NONE, State.PRELOADER})
+ONLY_THE_PAYLOAD = (
+    "Only amonet's payload can write one back from there, and an eMMC that payload"
+    " cannot reach keeps the Echo in its bootrom for good"
+)
 QUIET = 120
 REBOOT = "reboot"
 RECOVERY_WAIT = 90
@@ -226,7 +231,8 @@ def bootrom_entry(*, force: bool) -> None:
         confirm(
             force=force,
             what=f"clearing boot0's header leaves the {device.title} able to start"
-            " from its bootrom alone, until something writes a preloader back",
+            " from its bootrom alone, until something writes a preloader back. "
+            + ONLY_THE_PAYLOAD,
         )
         amonet_payload()
         SESSION.boot0_erased = True
@@ -238,7 +244,8 @@ def bootrom_entry(*, force: bool) -> None:
         confirm(
             force=force,
             what=f"erasing boot0 leaves the {device.title} able to start from its"
-            " bootrom alone, until something writes a preloader back",
+            " bootrom alone, until something writes a preloader back. "
+            + ONLY_THE_PAYLOAD,
         )
         parked(live=reached(erase=erase_by_fastboot))
     elif current in LOCKED_FASTBOOTS:
@@ -265,8 +272,8 @@ def chainable() -> Device:
             message="this Echo is in a state that names which device it is, a"
             " fastboot or a recovery, and it named none, so this run cannot"
             " tell whether a chain exists to write a preloader back through its"
-            f" bootrom. {unwritten()} Power cycle it and run this again: a read"
-            " of the name can be cut. " + asked_for()
+            f" bootrom. {unwritten()} Power cycle it and run {this_command()} again:"
+            " a read of the name can be cut. " + asked_for()
         )
     if device not in BOOTROM_UNLOCKS:
         raise FatalError(
@@ -339,7 +346,7 @@ def held_payload(*, client: Bootrom) -> pathlib.Path:
         raise FatalError(
             message=f"the {known()} waits in its bootrom for amonet's payload,"
             f" which this run could not ready: {why.rstrip('.')}. {unwritten()} Unplug"
-            f" the {known()} and run this again."
+            f" the {known()} and run {this_command()} again."
         ) from error
 
 

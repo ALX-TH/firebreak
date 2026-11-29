@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+from conftest import HERE, WORK, dot, firebreak, verdict
+
+if TYPE_CHECKING:
+    import pathlib
+
+
+def route(
+    *,
+    arguments: list[str],
+    device: str,
+    out: pathlib.Path,
+    start: str,
+    stock: str | None = None,
+) -> tuple[int, str]:
+    chosen = {"STOCK": stock} if stock else {}
+    ran = subprocess.run(
+        ["timeout", "3600", str(HERE / "run.sh"), str(out), *arguments],
+        capture_output=True,
+        check=False,
+        env={**os.environ, "DEVICE": device, "START": start, **chosen},
+        stdin=subprocess.DEVNULL,
+        text=True,
+    )
+    log = out.with_name(out.name + ".log")
+    said = log.read_text(encoding="utf-8") if log.is_file() else ""
+    return ran.returncode, said + ran.stderr
+
+
+@pytest.mark.radar
+def test_a_radar_backup_restores_onto_the_echo_it_came_from(
+    *, tmp_path: pathlib.Path
+) -> None:
+    backup = tmp_path / "backup"
+    status, said = route(
+        arguments=["backup", str(backup)],
+        device="radar",
+        out=tmp_path / "backup-run",
+        start="twrp",
+    )
+    assert status == 0, verdict(said=said)
+    assert "is backed up to" in said, verdict(said=said)
+    status, said = route(
+        arguments=["restore", "--force", str(backup)],
+        device="radar",
+        out=tmp_path / "restore-run",
+        start="fastboot",
+    )
+    assert status == 0, verdict(said=said)
+    assert "holds the bytes of" in said, verdict(said=said)
+
+
+@pytest.mark.parametrize(
+    argnames=("device", "start", "arguments", "want"),
+    argvalues=[
+        pytest.param(
+            "biscuit",
+            "fastboot",
+            ["unlock"],
+            "is rooted: Fire OS 6",
+            id="biscuit-unlock",
+            marks=pytest.mark.biscuit,
+        ),
+        pytest.param(
+            "biscuit",
+            "twrp",
+            ["stock"],
+            "Stock 8349 is written",
+            id="biscuit-stock",
+            marks=pytest.mark.biscuit,
+        ),
+        pytest.param(
+            "radar",
+            "fastboot",
+            ["unlock"],
+            "is rooted: Fire OS 6",
+            id="radar-unlock",
+            marks=pytest.mark.radar,
+        ),
+        pytest.param(
+            "donut",
+            "stock-booted",
+            ["unlock"],
+            "is rooted: Fire OS 6",
+            id="donut-unlock",
+            marks=pytest.mark.donut,
+        ),
+        pytest.param(
+            "biscuit",
+            "fireos5",
+            ["unlock", "--force"],
+            "is rooted: Fire OS 6",
+            id="biscuit-fireos5-move",
+            marks=pytest.mark.biscuit,
+        ),
+        pytest.param(
+            "biscuit",
+            "fastboot",
+            ["unlock", "--factory-reset", "--force"],
+            "is rooted: Fire OS 6",
+            id="biscuit-factory-reset",
+            marks=pytest.mark.biscuit,
+        ),
+        pytest.param(
+            "donut",
+            "twrp",
+            ["stock"],
+            "runs stock 8349.",
+            id="donut-stock",
+            marks=pytest.mark.donut,
+        ),
+    ],
+)
+def test_a_route_reaches_its_target(
+    *, arguments: list[str], device: str, start: str, tmp_path: pathlib.Path, want: str
+) -> None:
+    status, said = route(
+        arguments=arguments, device=device, out=tmp_path / "run", start=start
+    )
+    assert status == 0, verdict(said=said)
+    assert want in said, verdict(said=said)
+
+
+@pytest.mark.biscuit
+@pytest.mark.usefixtures("simulated")
+def test_an_unlock_after_a_stock_write_takes_the_new_lks_fastbrick(
+    *, tmp_path: pathlib.Path
+) -> None:
+    created = dot(
+        "create",
+        "--device",
+        "biscuit",
+        "--runner",
+        str(os.getpid()),
+        "--start",
+        "twrp",
+        "--stock",
+        "8146",
+    )
+    assert created.returncode == 0, created.stdout + created.stderr
+    trace = WORK / "trace.jsonl"
+    said = firebreak(arguments=["stock"], log=tmp_path / "stock.log", seconds=1800)
+    assert "Stock 8349 is written" in said, verdict(said=said)
+    stocked = len(trace.read_bytes())
+    said = firebreak(arguments=["unlock"], log=tmp_path / "unlock.log", seconds=1800)
+    assert "is rooted: Fire OS 6" in said, verdict(said=said)
+    dot("halt")
+    unlocked = trace.read_bytes()[stocked:]
+    assert b"fastbrick-20260617.img" in unlocked
+    assert b"fastbrick-20221007.img" not in unlocked
+
+
+@pytest.mark.parametrize(
+    argnames=("device", "stock"),
+    argvalues=[
+        pytest.param(
+            "biscuit", "8146", id="biscuit-8146-unlock", marks=pytest.mark.biscuit
+        ),
+        pytest.param("radar", "6436", id="radar-6436-unlock", marks=pytest.mark.radar),
+    ],
+)
+def test_an_unlock_from_an_older_stock_installs_fire_os_6(
+    *, device: str, stock: str, tmp_path: pathlib.Path
+) -> None:
+    status, said = route(
+        arguments=["unlock"],
+        device=device,
+        out=tmp_path / "run",
+        start="fastboot",
+        stock=stock,
+    )
+    assert status == 0, verdict(said=said)
+    assert "installing Fire OS 6 8349, second slot" in said, verdict(said=said)
+    assert "is rooted: Fire OS 6" in said, verdict(said=said)

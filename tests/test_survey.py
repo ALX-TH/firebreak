@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 from test_ota import payload, write_ota
+from test_vega import description as swu_description
+from test_vega import swu, written
 
-from firebreak import __main__, survey
+from firebreak import __main__, survey, vega
 from firebreak.android import ota
 from firebreak.ui import FatalError
 
@@ -17,6 +19,7 @@ if TYPE_CHECKING:
     import pathlib
 
 BLOCK = 4096
+
 CODE = 0x100
 LK_DESCRIPTION = b"\0%s-%s\x0063CB91B\x0020221007_072309\0true\0"
 PL_DESCRIPTION = b"\0bd7ae89-20221003_215949\0"
@@ -27,6 +30,12 @@ PROPERTIES = (
 )
 TEXT = 0x400
 VERSION = 0x300
+try:
+    import brotli
+except ImportError:
+    brotli = None
+
+NEEDS_BROTLI = pytest.mark.skipif(brotli is None, reason="brotli is not installed")
 
 
 def bl(*, at: int, target: int) -> bytes:
@@ -40,20 +49,58 @@ def bl(*, at: int, target: int) -> bytes:
 
 
 def block_update(
-    *, path: pathlib.Path, properties: bytes = PROPERTIES, **images: bytes
+    *,
+    packed: bool = False,
+    path: pathlib.Path,
+    preloader_name: str = "images/preloader.img",
+    properties: bytes = PROPERTIES,
+    vendor: bool = False,
+    **images: bytes,
 ) -> pathlib.Path:
     members = {
         "boot.img": b"boot",
         "images/lk.bin": lk(),
-        "images/preloader.img": preloader(),
+        preloader_name: preloader(),
         "images/tz.img": tee(),
         "system.new.dat": b"s" * BLOCK,
         "system.transfer.list": b"4\n1\n0\n0\nnew 2,1,2\nzero 2,0,1\n",
         survey.PROPERTIES: properties,
     }
+    if packed:
+        members["system.new.dat.br"] = brotli.compress(members.pop("system.new.dat"))
+    if vendor:
+        members["vendor.new.dat.br"] = brotli.compress(b"v" * BLOCK)
+        members["vendor.transfer.list"] = b"4\n1\n0\n0\nnew 2,0,1\n"
     for name, body in images.items():
-        members[ota.BLOCK_IMAGES[name]] = body
+        member = preloader_name if name == "preloader" else ota.BLOCK_IMAGES[name][0]
+        members[member] = body
     return write_ota(members=members, path=path)
+
+
+def boot0(*, copy: int) -> bytes:
+    return bytes(survey.BOOT0_PRELOADER - 1) + bytes([copy]) + preloader()
+
+
+def fit(*, stamps: tuple[int, ...]) -> bytes:
+    strings = b"timestamp\0description\0"
+    body = struct.pack(">I", 1) + bytes(4) + struct.pack(">IIII", 3, 4, 10, 0)
+    for stamp in stamps:
+        body += struct.pack(">IIII", 3, 4, 0, stamp)
+    body += struct.pack(">II", 2, 9)
+    head = struct.pack(
+        ">10I",
+        survey.FIT_MAGIC,
+        40 + len(body) + len(strings),
+        40,
+        40 + len(body),
+        0,
+        17,
+        16,
+        0,
+        len(strings),
+        len(body),
+    )
+    return head + body + strings
 
 
 def lk(*, version: int = 1) -> bytes:
@@ -119,6 +166,200 @@ def test_a_block_ota(
     ]
 
 
+def test_a_block_ota_that_carries_coprocessor_images(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    survey.survey(
+        update=write_ota(
+            members={
+                "boot.img": b"boot",
+                "images/cam_vpu1.img": b"vpu1",
+                "images/lk.bin": lk(),
+                "images/preloader.img": preloader(),
+                "images/spmfw.img": b"spm",
+                "images/sspm.img": b"sspm",
+                "images/tz.img": tee(),
+                "system.new.dat": b"s" * BLOCK,
+                "system.transfer.list": b"4\n1\n0\n0\nnew 2,1,2\nzero 2,0,1\n",
+                survey.PROPERTIES: PROPERTIES,
+            },
+            path=tmp_path / "ota.zip",
+        )
+    )
+    rows = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("biscuit,")
+    ]
+    assert [row.split(",")[3] for row in rows] == [
+        "boot",
+        "system",
+        "lk",
+        "spmfw",
+        "sspm",
+        "cam_vpu1",
+        "tee",
+        "preloader",
+    ]
+
+
+def test_a_block_ota_that_names_its_lk_and_tee_img(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    survey.survey(
+        update=write_ota(
+            members={
+                "boot.img": b"boot",
+                "images/lk.img": lk(),
+                "images/preloader.img": preloader(),
+                "images/tee.img": tee(),
+                "system.new.dat": b"s" * BLOCK,
+                "system.transfer.list": b"4\n1\n0\n0\nnew 2,1,2\nzero 2,0,1\n",
+                survey.PROPERTIES: PROPERTIES,
+            },
+            path=tmp_path / "ota.zip",
+        )
+    )
+    rows = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("biscuit,")
+    ]
+    assert [row.split(",")[3] for row in rows] == [
+        "boot",
+        "system",
+        "lk",
+        "tee",
+        "preloader",
+    ]
+    assert rows[3].endswith(f",{len(tee())},{sha(tee())}")
+
+
+def test_a_block_ota_that_names_its_preloader_bin(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    survey.survey(
+        update=block_update(
+            path=tmp_path / "ota.zip", preloader_name="images/preloader.bin"
+        )
+    )
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == (
+        f"biscuit,AEOBC,Fire OS 6 6426,preloader,{len(preloader())},{sha(preloader())}"
+    )
+
+
+@NEEDS_BROTLI
+def test_a_block_ota_with_a_vendor_list_and_no_vendor_data(
+    *, tmp_path: pathlib.Path
+) -> None:
+    update = block_update(path=tmp_path / "ota.zip", vendor=True)
+    with zipfile.ZipFile(file=update) as archive:
+        members = {
+            name: archive.read(name=name)
+            for name in archive.namelist()
+            if name != "vendor.new.dat.br"
+        }
+    with pytest.raises(expected_exception=FatalError, match=r"has no vendor\.new\.dat"):
+        survey.survey(update=write_ota(members=members, path=tmp_path / "bad.zip"))
+
+
+def test_a_block_ota_with_bootloader_images(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    update = write_ota(
+        members={
+            "boot.img": b"boot",
+            "images/bootloader": b"esp",
+            "images/bootloader_prod": b"esp_prod",
+            "system.new.dat": b"s" * BLOCK,
+            "system.transfer.list": b"4\n1\n0\n0\nnew 2,1,2\nzero 2,0,1\n",
+            survey.PROPERTIES: PROPERTIES,
+        },
+        path=tmp_path / "ota.zip",
+    )
+    survey.survey(update=update)
+    out = capsys.readouterr().out.splitlines()
+    system = bytes(BLOCK) + b"s" * BLOCK
+    assert out == [
+        "OTA                      ota.zip",
+        "build                    Fire OS 6.5.7.2 (NS6572/6426)",
+        "device                   biscuit",
+        "model                    AEOBC",
+        "",
+        "device,model,build,partition,bytes,sha256",
+        f"biscuit,AEOBC,Fire OS 6 6426,boot,4,{sha(b'boot')}",
+        f"biscuit,AEOBC,Fire OS 6 6426,system,{2 * BLOCK},{sha(system)}",
+        f"biscuit,AEOBC,Fire OS 6 6426,bootloader,3,{sha(b'esp')}",
+        f"biscuit,AEOBC,Fire OS 6 6426,bootloader_prod,8,{sha(b'esp_prod')}",
+    ]
+
+
+@NEEDS_BROTLI
+def test_a_block_ota_with_brotli_data_and_a_vendor(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    survey.survey(
+        update=block_update(packed=True, path=tmp_path / "ota.zip", vendor=True)
+    )
+    rows = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("biscuit,")
+    ]
+    assert [row.split(",")[3] for row in rows] == [
+        "boot",
+        "system",
+        "vendor",
+        "lk",
+        "tee",
+        "preloader",
+    ]
+    assert rows[1].endswith(f",{2 * BLOCK},{sha(bytes(BLOCK) + b's' * BLOCK)}")
+    assert rows[2].endswith(f",{BLOCK},{sha(b'v' * BLOCK)}")
+
+
+@NEEDS_BROTLI
+def test_a_block_ota_with_uboot_images(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    survey.survey(
+        update=write_ota(
+            members={
+                "boot.img": b"boot",
+                "images/logo.img": b"logo",
+                "images/u-boot.bin": b"uboot",
+                "images/u-boot.bin.signed": b"uboot signed",
+                "odm.new.dat.br": brotli.compress(b"o" * BLOCK),
+                "odm.transfer.list": b"4\n1\n0\n0\nnew 2,0,1\n",
+                "product.new.dat.br": brotli.compress(b"p" * BLOCK),
+                "product.transfer.list": b"4\n1\n0\n0\nnew 2,0,1\n",
+                "system.new.dat.br": brotli.compress(b"s" * BLOCK),
+                "system.transfer.list": b"4\n1\n0\n0\nnew 2,0,1\n",
+                "vbmeta.img": b"vbmeta",
+                survey.PROPERTIES: PROPERTIES,
+            },
+            path=tmp_path / "ota.zip",
+        )
+    )
+    rows = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("biscuit,")
+    ]
+    assert [row.split(",")[3] for row in rows] == [
+        "boot",
+        "system",
+        "odm",
+        "product",
+        "uboot",
+        "uboot_signed",
+        "logo",
+        "vbmeta",
+    ]
+    assert rows[5].endswith(f",12,{sha(b'uboot signed')}")
+
+
 def test_a_block_ota_without_an_image(*, tmp_path: pathlib.Path) -> None:
     update = write_ota(members={"boot.img": b"boot"}, path=tmp_path / "ota.zip")
     with pytest.raises(
@@ -164,6 +405,49 @@ def test_a_file_that_is_not_a_zip(*, tmp_path: pathlib.Path) -> None:
         survey.survey(update=path)
 
 
+def test_a_fit_image_reports_its_root_timestamp() -> None:
+    assert (
+        survey.fit_build_time(data=fit(stamps=(1721890907, 1800000000)))
+        == "20240725_070147"
+    )
+    assert survey.fit_build_time(data=fit(stamps=())) == "<none>"
+    assert survey.fit_build_time(data=bytes(survey.FIT_HEADER.size)) == "<none>"
+    assert survey.fit_build_time(data=b"short") == "<none>"
+
+
+def test_a_fit_image_skips_a_timestamp_outside_its_root_node() -> None:
+    strings = b"timestamp\0"
+    body = (
+        struct.pack(">I", survey.FIT_START)
+        + bytes(4)
+        + struct.pack(">I", survey.FIT_START)
+        + b"sig\0"
+        + struct.pack(">IIII", survey.FIT_PROPERTY, 4, 0, 1721890907)
+        + struct.pack(">II", survey.FIT_END_NODE, survey.FIT_END_NODE)
+        + struct.pack(">I", survey.FIT_STOP)
+    )
+    head = struct.pack(
+        ">10I",
+        survey.FIT_MAGIC,
+        40 + len(body) + len(strings),
+        40,
+        40 + len(body),
+        0,
+        17,
+        16,
+        0,
+        len(strings),
+        len(body),
+    )
+    assert survey.fit_build_time(data=head + body + strings) == "<none>"
+
+
+def test_a_fit_node_name_that_never_ends() -> None:
+    head = struct.pack(">10I", survey.FIT_MAGIC, 52, 40, 52, 0, 17, 16, 0, 0, 12)
+    body = struct.pack(">I", survey.FIT_START) + b"\xff" * 8
+    assert survey.fit_build_time(data=head + body) == "<none>"
+
+
 def test_a_literal_search_stops_at_the_start() -> None:
     assert survey.literal(at=0, data=b"\x78\x44", register=0) is None
 
@@ -172,6 +456,53 @@ def test_a_row_quotes_a_comma() -> None:
     assert (
         survey.csv_row("biscuit", "Fire OS 7, beta", 1) == 'biscuit,"Fire OS 7, beta",1'
     )
+
+
+def test_a_vega_swu(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    survey.survey(update=written(path=tmp_path / "ota.swu"))
+    build = "Vega 6401030007120"
+    assert capsys.readouterr().out.splitlines() == [
+        "OTA                      ota.swu",
+        "build                    6401030007120",
+        "build_time               20260913_035319",
+        "device                   galileo",
+        "",
+        "device,model,build,partition,bytes,sha256",
+        f"galileo,<unknown>,{build},boot,4,b007",
+        f"galileo,<unknown>,{build},bootloader_prod,4,f1b",
+    ]
+
+
+def test_a_vega_swu_that_carries_an_image_it_does_not_describe(
+    *, tmp_path: pathlib.Path
+) -> None:
+    update = swu(
+        path=tmp_path / "ota.swu",
+        **{vega.DESCRIPTION: swu_description().encode()},
+        **{"boot.img": b"boot", "prod_fip.bin": b"fip!", "stray.img": b"what"},
+    )
+    with pytest.raises(
+        expected_exception=FatalError, match=r"does not describe stray\.img"
+    ):
+        survey.survey(update=update)
+
+
+def test_a_vega_swu_that_is_missing_an_image(*, tmp_path: pathlib.Path) -> None:
+    update = swu(
+        path=tmp_path / "ota.swu",
+        **{vega.DESCRIPTION: swu_description().encode()},
+    )
+    with pytest.raises(expected_exception=FatalError, match=r"has no boot\.img"):
+        survey.survey(update=update)
+
+
+def test_a_vega_swu_whose_build_time_is_unreadable(*, tmp_path: pathlib.Path) -> None:
+    text = swu_description().replace("1789271599", "1789271599000")
+    update = written(path=tmp_path / "ota.swu", text=text)
+    with pytest.raises(expected_exception=FatalError, match="unreadable build time"):
+        survey.survey(update=update)
 
 
 def test_an_a_b_image_that_does_not_match_its_manifest(
@@ -212,7 +543,7 @@ def test_an_a_b_ota(
     survey.survey(update=update)
     out = capsys.readouterr().out
     assert "PL 0x0005, TEE 0x0103, LK 0x0002" in out
-    for partition in survey.csv_partitions(tees=("tee",)):
+    for partition in survey.csv_partitions(names=frozenset(images)):
         body = images[partition]
         assert f",{partition},{len(body)},{sha(body)}\n" in out
 
@@ -255,6 +586,22 @@ def test_an_a_b_ota_that_names_two_tees(
     assert f",tee,{len(data)}," not in out
 
 
+def test_an_a_b_ota_whose_boot0_holds_no_preloader(*, tmp_path: pathlib.Path) -> None:
+    images = {
+        "boot": b"b",
+        "lk": lk(),
+        "system": b"y" * BLOCK,
+        "tee": tee(),
+        f"{survey.BOOT0}0": b"short",
+    }
+    update = write_ota(
+        members={"payload.bin": payload(images=images, kinds={})},
+        path=tmp_path / "ota.zip",
+    )
+    with pytest.raises(expected_exception=FatalError, match="holds no preloader"):
+        survey.survey(update=update)
+
+
 def test_an_a_b_ota_whose_two_tees_differ(
     *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
 ) -> None:
@@ -282,6 +629,94 @@ def test_an_a_b_ota_whose_two_tees_differ(
     assert f",tee2,{len(second)},{sha(second)}\n" in out
 
 
+def test_an_a_b_ota_with_a_uboot(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    trusted = fit(stamps=(1755154729,))
+    images = {
+        "boot": b"b",
+        "brhgptlk_0": bytes(0x100),
+        "brhgptlk_1": bytes(0x100),
+        "reserve_0": bytes(BLOCK),
+        "system": b"y" * BLOCK,
+        "tee1": trusted,
+        "tee2": trusted,
+        "uboot": fit(stamps=(1721890907,)),
+    }
+    update = write_ota(
+        members={
+            "payload.bin": payload(images=images, kinds={}),
+            survey.PROPERTIES: PROPERTIES,
+        },
+        path=tmp_path / "ota.zip",
+    )
+    survey.survey(update=update)
+    out = capsys.readouterr().out
+    assert "uboot_build_time         20240725_070147" in out
+    assert "tee_build_time           20250814_065849" in out
+    assert "lk_build_desc" not in out
+    assert "anti-rollback" not in out
+    assert "biscuit,AEOBC,Fire OS 6 6426,boot," in out
+    for partition, body in images.items():
+        assert f",{partition},{len(body)},{sha(body)}\n" in out
+
+
+def test_an_a_b_ota_with_a_uboot_needs_every_image(*, tmp_path: pathlib.Path) -> None:
+    update = write_ota(
+        members={
+            "payload.bin": payload(
+                images={"boot": b"b", "uboot": fit(stamps=(1721890907,))}, kinds={}
+            )
+        },
+        path=tmp_path / "ota.zip",
+    )
+    with pytest.raises(expected_exception=FatalError, match="has no system"):
+        survey.survey(update=update)
+
+
+def test_an_a_b_ota_with_boot0_images(
+    *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
+) -> None:
+    data = tee()
+    copies = {f"{survey.BOOT0}{copy}": boot0(copy=copy) for copy in range(4)}
+    images = {
+        "boot": b"b",
+        "lk": lk(),
+        "system": b"y" * BLOCK,
+        "tee1": data,
+        "tee2": data,
+        **copies,
+    }
+    update = write_ota(
+        members={
+            "payload.bin": payload(images=images, kinds={}),
+            survey.PROPERTIES: PROPERTIES,
+        },
+        path=tmp_path / "ota.zip",
+    )
+    survey.survey(update=update)
+    out = capsys.readouterr().out
+    assert "pl_build_desc            bd7ae89-20221003_215949" in out
+    assert "PL 0x0005, TEE 0x0102, LK 0x0001" in out
+    for name, body in copies.items():
+        assert f",{name},{len(body)},{sha(body)}\n" in out
+    assert ",preloader," not in out
+
+
+def test_an_a_b_ota_with_boot0_images_needs_an_lk(*, tmp_path: pathlib.Path) -> None:
+    images = {
+        "boot": b"b",
+        "system": b"y" * BLOCK,
+        f"{survey.BOOT0}0": boot0(copy=0),
+    }
+    update = write_ota(
+        members={"payload.bin": payload(images=images, kinds={})},
+        path=tmp_path / "ota.zip",
+    )
+    with pytest.raises(expected_exception=FatalError, match="has no lk"):
+        survey.survey(update=update)
+
+
 def test_an_ota_that_names_and_marks_nothing(
     *, capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
 ) -> None:
@@ -305,10 +740,11 @@ def test_an_ota_without_build_properties(*, tmp_path: pathlib.Path) -> None:
         assert survey.build_properties(archive=archive) == {}
 
 
-def test_build_description_reads_both_forms() -> None:
+def test_build_description_reads_every_form() -> None:
     assert survey.build_description(data=LK_DESCRIPTION) == "63cb91b-20221007_072309"
     assert survey.build_description(data=PL_DESCRIPTION) == "bd7ae89-20221003_215949"
-    assert survey.build_description(data=b"\x0020221007_072309\0") == "<none>"
+    assert survey.build_description(data=b"\x0020221007_072309\0") == "20221007_072309"
+    assert survey.build_description(data=b"\0no stamp here\0") == "<none>"
 
 
 def test_build_properties_strip_each_side(*, tmp_path: pathlib.Path) -> None:
@@ -356,6 +792,18 @@ def test_pl_version_tries_each_reference_to_the_string() -> None:
     data[0x14:0x18] = bl(at=0x14, target=PRINT)
     data[0x18:0x1C] = struct.pack("<HH", 0xF7FF, 0xFFF0)
     assert survey.pl_version(data=bytes(data)) == 5
+
+
+@pytest.mark.parametrize(
+    argnames=("name", "want"),
+    argvalues=[
+        ("biscuit_puffin", "biscuit"),
+        ("hoya_ftv", "hoya"),
+        ("hoya", "hoya"),
+    ],
+)
+def test_the_codename_a_device_name_gives(*, name: str, want: str) -> None:
+    assert survey.codename(name=name) == want
 
 
 def test_the_subcommand_goes_on_past_an_ota_it_cannot_read(

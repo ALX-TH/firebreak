@@ -17,6 +17,12 @@ through the preloader's USB window; see [the Laser guide](docs/laser.md).
 > - [Echo Dot (2nd Generation), biscuit](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/)
 > - [Echo (2nd Generation), radar](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/)
 > - [Echo Dot (3rd Generation), donut](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/)
+>
+> To support that work:
+>
+> - [PayPal](https://www.paypal.com/paypalme/R0rt1z2/)
+> - [Ko-fi](https://ko-fi.com/r0rt1z2)
+> - [GitHub Sponsors](https://github.com/sponsors/R0rt1z2)
 
 ## Quick start
 
@@ -34,6 +40,11 @@ uvx firebreak@latest unlock
 On Windows, run `uvx --managed-python firebreak@latest unlock` instead, as
 [Windows](#windows) says. Follow any instructions that may appear.
 
+Run `unlock` first, whatever the Echo's Fire OS build or bootloader.
+firebreak reads the Echo's bootloader itself and picks the route for it
+([docs/devices.md](docs/devices.md) lists each build's bootloader). Open the
+Echo only if a command tells you to.
+
 ## Install
 
 firebreak needs `adb` and `fastboot` from Android platform-tools, and
@@ -45,8 +56,8 @@ These commands use [Homebrew](https://brew.sh). Without it, download Google's
 [platform-tools](https://developer.android.com/tools/releases/platform-tools).
 
 ```sh
-brew install --cask android-platform-tools uv
-brew install libusb               # for an Echo Dot (3rd Generation)
+brew install --cask android-platform-tools
+brew install libusb uv
 ```
 
 ### Linux
@@ -54,7 +65,7 @@ brew install libusb               # for an Echo Dot (3rd Generation)
 These commands are for Debian and Ubuntu. Run firebreak without `sudo`.
 
 ```sh
-sudo apt install adb fastboot curl libusb-1.0-0
+sudo apt install adb curl fastboot libusb-1.0-0
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
@@ -159,9 +170,9 @@ commands for the Echo Dot (2nd Generation):
   unlock [TARGET], where TARGET is one of:
     fireos6, the default
         boot-root.zip's root adb on Fire OS 6 8349, installed over an older
-        Fire OS 6 if need be, which keeps the Dot's setup; with
-        --factory-reset, Fire OS 6 8349 with TWRP 3.7.0, with the Dot
-        erased.
+        Fire OS 6, or over Fire OS 5.5.5.4 through Amazon's bridge build
+        4315, if need be, which keeps the Dot's setup; with --factory-reset,
+        Fire OS 6 8349 with TWRP 3.7.0, with the Dot erased.
     fireos5
         rooted Fire OS 5.5.5.4 on amonet v1.1.0, with TWRP 3.7.0_9-bboe2.
 
@@ -266,11 +277,16 @@ other commands:
 Run `firebreak COMMAND --help` for what that command takes.
 ```
 
+`survey` reads most OTAs with the standard library alone. athena's and theia's
+hold their `system` and `vendor` data brotli compressed, so those two need an
+extra: run `uvx 'firebreak[brotli]@latest' survey OTA`. Every other command,
+and every unlock route, needs nothing beyond the three pinned dependencies.
+
 ### adb after an unlock
 
 An unlocked Echo answers root adb over USB and, on Fire OS 6, over Wi-Fi on
 port 5555. `unlock` lets in only the computer that ran it: the key in that
-computer's `~/.android/adbkey.pub`. Any other computer sees the Echo as
+computer's `~/.android/adbkey`. Any other computer sees the Echo as
 `unauthorized`. From the computer that ran the unlock:
 
 ```sh
@@ -282,14 +298,15 @@ Keep `~/.android/adbkey`. Without it, adb cannot reach rooted Fire OS from
 any computer. TWRP is not locked, so to move to another computer, or after
 losing the key, run `firebreak unlock` from that computer. It asks for the
 button gesture, and the install it does from TWRP lets in that computer's key
-in place of the old one. On Fire OS 5 that install also erases the Echo's
-setup.
+in place of the old one. On Fire OS 5 that install needs `--factory-reset`,
+which erases the Echo's setup: the move that keeps it starts only from a Fire
+OS 5 that lets in the computer's key.
 
 ## Documentation
 
 - [docs/troubleshooting.md][troubleshooting]: USB and cable problems, Windows
-  limits, an Echo Dot (2nd Generation) with no light, and an Echo rooted by an
-  older firebreak.
+  limits, an Echo Dot (2nd Generation) or Echo (2nd Generation) with no light,
+  and an Echo rooted by an older firebreak.
 - [docs/unlocking.md][unlocking]: why each step is there.
 - [docs/measurements.md][measurements]: the ring at each step, so you can tell
   where a run has got to.
@@ -297,9 +314,10 @@ setup.
 ## Reporting a problem
 
 When a run fails, run `uvx firebreak@latest report`. Then go to
-`#echo-support` in the
-[0x7E Labs Discord](https://discord.gg/huE5XhWbsz) and paste what it prints. It
-writes no partition.
+`#firebreak-support` in the
+[0x7E Labs Discord](https://discord.gg/huE5XhWbsz) and paste both the output of
+the run that failed and what `report` prints. `report` writes no partition,
+and it copies what it prints to the clipboard where it can.
 
 ## Credits
 
@@ -319,6 +337,10 @@ firebreak automates work that other people did first.
   [Echo Dot (3rd Generation)](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/).
   The `bboe` TWRP is a fork of
   [their TWRP tree](https://github.com/R0rt1z2/twrp_device_amazon_echo-mt8163).
+  Rortiz2 takes support for that work through
+  [PayPal](https://www.paypal.com/paypalme/R0rt1z2/),
+  [Ko-fi](https://ko-fi.com/r0rt1z2) and
+  [GitHub Sponsors](https://github.com/sponsors/R0rt1z2).
 - AntiEngineer helped find the pins and bring up UART on a Dot.
 - [topjohnwu](https://github.com/topjohnwu/Magisk) wrote Magisk, which roots
   Fire OS 5.
@@ -328,13 +350,13 @@ firebreak automates work that other people did first.
   two of firebreak's bootrom addresses.
 - [ftvdb](https://ftvdb.com/) keeps an archive of Fire OS builds.
 
-## Licence
+## License
 
-firebreak uses the BSD 2-Clause licence, in [LICENSE.txt][licence]. This
+firebreak uses the BSD 2-Clause license, in [LICENSE.txt][license]. This
 repository contains no Amazon code, and firebreak is not affiliated with,
 endorsed by, or supported by Amazon.
 
-[licence]: https://github.com/bboe/firebreak/blob/main/LICENSE.txt
+[license]: https://github.com/bboe/firebreak/blob/main/LICENSE.txt
 [measurements]: https://github.com/bboe/firebreak/blob/main/docs/measurements.md
 [troubleshooting]: https://github.com/bboe/firebreak/blob/main/docs/troubleshooting.md
 [troubleshooting-windows]: https://github.com/bboe/firebreak/blob/main/docs/troubleshooting.md#windows

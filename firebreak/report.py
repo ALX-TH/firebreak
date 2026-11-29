@@ -5,7 +5,7 @@ import re
 from typing import TYPE_CHECKING
 
 from firebreak.twrp import DISK, TABLE_FIELDS, TABLE_OK
-from firebreak.ui import title
+from firebreak.ui import this_command, title
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -13,14 +13,41 @@ if TYPE_CHECKING:
 BOOT_LINE = 'dmesg | grep "MMC card at address" | head -1'
 BOOT_OK = "boot-ok"
 EMMC_BOOT_AREAS = ("boot0", "boot1")
-EMMC_FIELDS = ("name", "manfid", "oemid", "date", "prv", "life_time", "pre_eol_info")
+EMMC_FIELDS = ("name", "manfid", "oemid", "date", "prv")
+EMMC_WEAR_FIELDS = ("life_time", "pre_eol_info")
+EXT_CSD = (
+    "{ d=/tmp/firebreak-debugfs; umount $d; mkdir -p $d"
+    " && mount -t debugfs debugfs $d && cat $d/mmc0/mmc0:*/ext_csd;"
+    " umount $d; rmdir $d; } 2>/dev/null"
+)
+EXT_CSD_HEX = re.compile(r"[0-9a-fA-F]{1024}")
+EXT_CSD_LIFE = {"A": 268, "B": 269}
+EXT_CSD_OK = "ext-csd-ok"
+EXT_CSD_PRE_EOL = 267
+EXT_CSD_REVISION = 192
+EXT_CSD_VERSIONS = {
+    0: "eMMC 4.0",
+    1: "eMMC 4.1",
+    2: "eMMC 4.2",
+    3: "eMMC 4.3",
+    4: "obsolete",
+    5: "eMMC 4.41",
+    6: "eMMC 4.5 or 4.51",
+    7: "eMMC 5.0 or 5.01",
+    8: "eMMC 5.1 or 5.1A",
+}
 GUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+LIFE_PAST = 11
 LISTING_OK = "listing-ok"
 LOG_OK = "log-ok"
-MMC_LOG = 'dmesg | grep -iE "mmc|msdc" | tail -60'
+MMC_LOG = (
+    'dmesg | grep -iE "mmc|msdc"'
+    ' | grep -vE "mounted filesystem with|SELinux: initialized" | tail -60'
+)
 MMC_LOG_REACHES_BOOT = "MMC card at address"
 PARTITIONS_OK = "partitions-ok"
 PARTITION_FIELDS = 4
+PRE_EOL = {0: "not defined", 1: "normal", 2: "warning", 3: "urgent"}
 PROPERTIES = (
     "ro.product.device",
     "ro.build.version.name",
@@ -30,41 +57,77 @@ PROPERTIES = (
     "ro.boot.lk_build_desc",
 )
 RECORD_FIELDS = 2
+WEAR_REVISION = 7
 
 
 def dot_details(*, asked: Callable[..., str]) -> list[str]:
     said = [
-        labelled(label=name, value=asked(command=f"getprop {name}"))
+        labeled(label=name, value=asked(command=f"getprop {name}"))
         for name in PROPERTIES
     ]
-    for name in EMMC_FIELDS:
-        where = f"/sys/block/{node_held(target=DISK)}/device/{name}"
-        said.append(
-            labelled(
-                label=f"eMMC {name}",
-                value=asked(command=f"cat {where} 2>/dev/null || echo '<absent>'"),
-            )
-        )
-    for area in EMMC_BOOT_AREAS:
-        where = f"/sys/block/{node_held(target=DISK)}{area}/size"
-        said.append(
-            labelled(
-                label=f"eMMC {area} sectors",
-                value=asked(command=f"cat {where} 2>/dev/null || echo '<absent>'"),
-            )
-        )
+    said.extend(
+        sysfs_row(asked=asked, label=f"eMMC {name}", where=f"/device/{name}")
+        for name in EMMC_FIELDS
+    )
+    said.extend(
+        sysfs_row(asked=asked, label=f"eMMC {area} sectors", where=f"{area}/size")
+        for area in EMMC_BOOT_AREAS
+    )
+    said.extend(emmc_wear(asked=asked))
     window = asked(command="dmesg | head -1 | sed -e 's/^\\[ *//' -e 's/\\].*//'")
     held = asked(command="cut -d' ' -f1 /proc/uptime")
-    said.append(labelled(label="uptime", value=f"{held} s, dmesg from {window} s"))
+    said.append(labeled(label="uptime", value=f"{held} s, dmesg from {window} s"))
     return said
 
 
-def labelled(*, label: str, value: object) -> str:
+def emmc_wear(*, asked: Callable[..., str]) -> list[str]:
+    read = asked(command=f"{EXT_CSD}; echo; echo {EXT_CSD_OK}")
+    held = (whole(marker=EXT_CSD_OK, said=read) or "").strip()
+    if not EXT_CSD_HEX.fullmatch(held):
+        return [
+            labeled(label="eMMC EXT_CSD", value="<unread>"),
+            *(
+                sysfs_row(asked=asked, label=f"eMMC {name}", where=f"/device/{name}")
+                for name in EMMC_WEAR_FIELDS
+            ),
+        ]
+    ext_csd = bytes.fromhex(held)
+    revision = ext_csd[EXT_CSD_REVISION]
+    version = EXT_CSD_VERSIONS.get(revision, "unknown")
+    unset = "" if revision >= WEAR_REVISION else ", a reserved byte before eMMC 5.0"
+    pre_eol = ext_csd[EXT_CSD_PRE_EOL]
+    rows = [
+        labeled(label="eMMC EXT_CSD rev", value=f"{revision} ({version})"),
+        labeled(
+            label="eMMC pre-EOL",
+            value=f"{pre_eol}: {PRE_EOL.get(pre_eol, 'reserved')}{unset}",
+        ),
+    ]
+    for kind, index in EXT_CSD_LIFE.items():
+        value = ext_csd[index]
+        rows.append(
+            labeled(
+                label=f"eMMC life type {kind}",
+                value=f"{value}: {life_used(value=value)}{unset}",
+            )
+        )
+    return rows
+
+
+def labeled(*, label: str, value: object) -> str:
     return f"{label:<24} {value}"
 
 
 def left_in_recovery() -> str:
-    return f"The {title()} stays in TWRP: adb reboot leaves TWRP for Fire OS."
+    return f"The {title()} stays in TWRP: `adb reboot` leaves TWRP for Fire OS."
+
+
+def life_used(*, value: int) -> str:
+    if value == 0:
+        return "not defined"
+    if value < LIFE_PAST:
+        return f"{(value - 1) * 10}-{value * 10}% of its rated life used"
+    return "past its rated life" if value == LIFE_PAST else "reserved"
 
 
 def masked(*, text: str) -> str:
@@ -91,7 +154,7 @@ def mmc_said(*, asked: Callable[..., str]) -> list[str]:
         "\nThat log no longer reaches the boot, so the card's own lines are gone."
         " They come back from a restart into this recovery, which is safe only"
         " when a run is not part-way through writing. Restart it yourself and"
-        " run this again if they are wanted."
+        f" run {this_command()} again if they are wanted."
     )
     return [logged, gone]
 
@@ -163,6 +226,14 @@ def partition_rows(*, names: dict[str, str] | None, printed: str) -> list[str]:
         alias = ", ".join(called) if called else "" if linked else "<no name>"
         rows.append(f"{row:<{width}}  {node:<10}  {alias}".rstrip())
     return rows + unreal_rows(held=held)
+
+
+def sysfs_row(*, asked: Callable[..., str], label: str, where: str) -> str:
+    path = f"/sys/block/{node_held(target=DISK)}{where}"
+    return labeled(
+        label=label,
+        value=asked(command=f"cat {path} 2>/dev/null || echo '<absent>'"),
+    )
 
 
 def system_a_rows(

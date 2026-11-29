@@ -10,17 +10,76 @@ simulator/run.sh OUT unlock fireos5
 START=no-light simulator/run.sh OUT short --device biscuit
 START=twrp simulator/run.sh OUT stock 8149
 DEVICE=radar simulator/run.sh OUT unlock fireos6
+DEVICE=radar STOCK=6436 simulator/run.sh OUT unlock
 DEVICE=radar START=twrp simulator/run.sh OUT stock 6436
 DEVICE=radar START=no-light simulator/run.sh OUT short --device radar
 DEVICE=donut START=stock-booted simulator/run.sh OUT unlock fireos6
+START=fireos5 simulator/run.sh OUT unlock fireos6 --force
 FIREBREAK_SIM_ELEVATES=0 DEVICE=donut START=stock-booted simulator/run.sh OUT unlock fireos6
 DEVICE=donut START=twrp simulator/run.sh OUT stock 8349
 DEVICE=radar START=twrp simulator/run.sh OUT backup BACKUP
 DEVICE=radar simulator/run.sh OUT restore --force BACKUP
+uvx --with tox-uv tox -e simulator                # every simulator test
+uvx --with tox-uv tox -e simulator -- -m donut     # one device's
+uvx --with tox-uv tox -e simulator -- -k donut-unlock  # one test
+uvx --with tox-uv tox -e simulator -- -m donut -n 3    # 3 Dots at once
 python3 simulator/trace.py OUT.jsonl             # one command per line, for diff
 python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per range
 ```
 
+- The `simulator` tox env runs `simulator/tests` with pytest. They run only with
+  `--simulator`, which the env passes, and pytest's `testpaths` leaves them out
+  of a plain `pytest` or `tox`, because each starts Docker and the whole set
+  took 18 minutes on a Mac. Each test is marked with its device, so `-m` picks
+  one device's. The route tests cover one route each: `unlock` on each device
+  from its simulated stock, the default 8349, which it roots in place, `unlock`
+  on a biscuit from 8146 and a radar from 6436, which fastbricks on the 2022 LK
+  and then installs 8349, the Fire OS 5 move, `--factory-reset`, which writes
+  Fire OS 6 over userdata, `stock` on a biscuit and a donut, a radar backup and
+  its restore, and on a biscuit made on 8146 a `stock` and then an `unlock`,
+  which must take 8349's fastbrick. The entry tests cover the entry commands.
+  The two older stocks are there for the Fire OS 6 install and the 2022
+  fastbrick, which a start on 8349 never reaches. Otherwise which build a route
+  starts from is the unit tests' concern, so no test repeats a route per build.
+  The entry tests run firebreak twice per case; the route tests run `run.sh`
+  once per route, a radar backup and its restore included, and need firebreak's
+  exit status 0 and its verdict. Each test's logs are in its pytest temporary
+  folder. With pytest-xdist's `-n`, each worker adds its name to
+  `FIREBREAK_SIM` and `FIREBREAK_SIM_CACHE`, such as `~/.cache/firebreak-sim-gw0`,
+  so each worker runs its own Dot.
+- `.github/workflows/simulator.yml` runs them on GitHub's Ubuntu runners in
+  five jobs, all at once: biscuit's entry tests, its Fire OS 5 move, its other
+  routes, donut's tests and radar's. Each job runs its tests with `-n auto`, a
+  Dot per CPU. A job per route took 14 jobs, and a free plan runs 20 at once,
+  so a new test queued behind the others. On 2026-11-29 the five jobs took
+  3m 28s, where 14 took 4m 0s to 4m 12s. A Dot that shares a runner with 3
+  others takes 10% to 30% longer per test. biscuit's 24 tests kept 4 Dots
+  busy for 5 minutes in one job, and the Fire OS 5 move, the longest test,
+  took 209 s next to 3 other Dots, so biscuit's tests run in three jobs. A pull
+  request or a push to main that touches `firebreak/`, `simulator/`,
+  `pyproject.toml` or the workflow runs every test, as does a run started by
+  hand. It is not a required check, so a slow run never holds up a merge.
+  `simulator/fetch.py` first downloads what `dot.py create` reads for the
+  device, through firebreak's own `fetch`, which tries the mirror first.
+  firebreak fetches the OTAs itself during the run, into the simulator's
+  cache, and after a passing
+  run `fetch.py --keep` copies each download firebreak names from there into
+  `~/.cache/firebreak`. It skips the files firebreak writes for itself, which
+  would carry one run's state into the next. It copies from each worker's
+  cache. Each job caches
+  `~/.cache/firebreak` under its own key, because a cache cannot change once
+  saved and the jobs fetch different OTAs. A job with no entry of its own
+  starts from another job's for the same device, so it downloads only what
+  that one lacks. The key hashes the workflow and `fetch.py` too, so a new
+  download gets saved. The jobs share the image's layers in GitHub's cache,
+  so the source downloads and the compile run again only when
+  `simulator/Dockerfile` changes. `dot.py create` builds the image itself, but
+  not when `FIREBREAK_SIM_BUILT` is `1`, as the workflow sets it. There its
+  build ran on the builder `setup-buildx-action` makes the default, which has
+  none of GitHub's cache, and built the image again from the start: 47 s to
+  64 s of every job's first `create`, measured on 2026-11-29, for an image it
+  then did not load. A failed job uploads its pytest temporary
+  folder, with every run's log.
 - `run.sh` makes a new Dot, runs firebreak, and leaves `OUT.log`, the trace
   (`OUT.jsonl` and `OUT.txt`), a disk snapshot (`OUT.snapshot`) and the raw
   partition table (`OUT.table`: LBA 0 to 33, then the last 33 sectors).
@@ -31,8 +90,12 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - `run.sh` passes its pid to `create`. `create` refuses while the `run.sh`
   that the state names still runs.
 - It needs Docker, `uv`, `timeout` (coreutils, on macOS too), and the
-  downloads in `~/.cache/firebreak`. The image build downloads busybox, pigz
-  and toybox source and checks each by SHA-256.
+  downloads in `~/.cache/firebreak`. The image build downloads busybox, pigz,
+  toybox and zlib source and checks each by SHA-256. busybox 1.22.1 and zlib
+  1.2.8 come from GitHub's archives of their tags, which hold the same files
+  as the projects' own tarballs and some `.gitignore` files. On 2026-11-28
+  zlib.net's `fossils` folder answered three of four GitHub runners with
+  bytes that did not match, and busybox.net did not answer three runners.
 - firebreak's cache is `~/.cache/firebreak-sim-cache`. `dot.py create` copies
   each download into its `firebreak` folder, as an APFS clone on macOS and
   with `--reflink=auto` elsewhere. Where a clone fails, as off APFS, it copies
@@ -48,6 +111,12 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   so another case, a link, a trailing slash or a relative path does not get
   past it. It also refuses when `HOME` is not set, and when the `firebreak`
   folder is a link. firebreak would otherwise write the real cache.
+- A new Dot holds Fire OS 6 8349, firebreak's default build on every device,
+  with the LK that build ships: `2c3569d-20260617` on a biscuit and a radar,
+  which takes `fastbrick-20260617.img`. `STOCK=8146` on a biscuit and
+  `STOCK=6436` on a radar start it on an older build instead, with the
+  `63cb91b-20221007` LK, which takes `fastbrick-20221007.img`; `stocks` in
+  `dot.py` lists each device's, and `dot.py create --stock` takes the same.
 - `START=fastboot`, the default, starts in stock fastboot. `START=no-light`
   erases boot0 and leaves the Dot unplugged. `run.sh` plugs it in when
   firebreak asks for the short, asks for the bootrom as the start of an
@@ -56,9 +125,17 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   real Dot that shows no light would be shorted as it is plugged in.
 - `START=stock-booted` starts the stock Fire OS it was created with. Nothing
   there answers adb, so a command that needs a reboot asks for the button
-  gesture and waits: the simulator performs no gesture, which is the one entry
-  the grid below can only check as far as the question. `bootrom` refuses that
-  state outright, which it does check.
+  gesture and waits. `dot.py gesture` performs it: the Dot leaves its stock
+  boot and comes back in fastboot, as the button gesture does on hardware.
+  The grid below runs it once firebreak asks, so those runs end by themselves
+  and not at their timeout. `bootrom` refuses that state outright, which it
+  does check.
+- `START=fireos5` makes the Dot in stock fastboot and runs `unlock fireos5`
+  on it, into `OUT.fireos5.log`. Then `dot.py register` writes a MAP
+  database and a `wpa_supplicant.conf` into `userdata`, as setup does, and
+  restarts the Dot, so its Fire OS 5.5.5.4 copies that setup for Fire OS 6
+  before the target run starts. `--force` answers the question the move
+  asks, because firebreak's stdin is `/dev/null`.
 - `START=twrp` writes amonet v2's chain and starts its TWRP. `create` writes
   it with the same code the fastbrick does, from the same zip, so the Dot
   arrives where the fastbrick leaves it: v2's LK in both slots, v2's TEE in
@@ -72,9 +149,9 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   bootrom and the fastbrick included, so it proves nothing about reaching
   TWRP. It is what makes `stock` reach the restore, which otherwise only a
   full unlock run would get to.
-- `simulator/entries.sh OUT` runs each entry command twice on a fresh Echo,
-  once to act and once to find the state it left, and checks what each run
-  says. It is the grid the entry commands are held to, 34 cases over the
+- `simulator/tests/test_entries.py` runs each entry command twice on a fresh
+  Echo, once to act and once to find the state it left, and checks what each
+  run says. It is the grid the entry commands are held to, 34 cases over the
   three devices: `fastboot` and `twrp` from an amonet TWRP, from stock
   fastboot and from a stock boot; `twrp` from an amonet fastboot; `twrp
   --force` from the
@@ -145,12 +222,12 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   through as a command. `write-test` takes the bootrom route where the Echo
   reads as a bootrom, so `short` first is the way here to reach the
   bootrom write test. Both commands return before a target is chosen.
-- `START=no-light` takes either device. `bootrom.py` reads its payloads from
-  the biscuit archives, and that is enough for a radar because every archive
-  ships the same one: `brom-payload/build/payload.bin` is 20060 bytes and byte
-  for byte the same in amonet-biscuit v2.0.0, v2.0.1 and amonet-radar v1.0.1.
-  A radar started this way needs `--device radar`, because a Dot with no light
-  answers neither adb nor fastboot, so nothing names it.
+- `START=no-light` takes either device. `bootrom.py` knows a payload by the
+  device's own kits, which `payloads` in `dot.py` names: amonet-biscuit v1.1.0
+  and v2.0.0 for a biscuit, amonet-radar v1.0.1 for a radar. A donut's bootrom
+  knows only kamakiri's stages. A radar started this way needs `--device
+  radar`, because a Dot with no light answers neither adb nor fastboot, so
+  nothing names it.
 - `run.sh` passes `--no-update-check`, so a run never asks PyPI for a newer
   firebreak. firebreak's stdin is `/dev/null`. Its stdout must be unbuffered: without
   `PYTHONUNBUFFERED=1`, the prompt reached the log only at exit, and the Dot
@@ -210,7 +287,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   5's is `/system/bin` of the image that the Fire OS 5 routes write
   (`system-6ababc517529`). Fire OS 6's is `/system/bin` of stock 8146.
 - Every `/sbin` name that a TWRP list leaves out is in
-  `/sim/flavours/*.missing`, as is every name that a Fire OS list maps to
+  `/sim/flavors/*.missing`, as is every name that a Fire OS list maps to
   toolbox or toybox and the simulator does not have. Other Fire OS programs
   that no tool calls, such as `am`, `logcat` and `svc`, are not listed.
 - Fire OS 5 has no toybox. Its `/system/bin/busybox` is BusyBox v1.22.1,
@@ -246,7 +323,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   does, and exits 0.
 
 - Names that a ramdisk links but the simulator's build lacks are left out.
-  The image lists them in `/sim/flavours/*.missing`: mostly SELinux commands,
+  The image lists them in `/sim/flavors/*.missing`: mostly SELinux commands,
   `test` and `[` outside the shell, `tar`, `diff`, `stty` and the SHA-2 sums.
 - toybox 0.7.6's `gunzip` passes input with no gzip magic through, as `cat`
   does, and exits 0. A stream cut short exits 1 with `gzclose: Illegal
@@ -277,13 +354,33 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   unlocks it: amonet-radar's `lk.bin` is radar 5.5.5.4's own LK, which the
   OTA pads with zeros to a whole 4 KiB, so an extracted 5.5.5.4 LK matches
   `lk_a` both after the fastbrick and after `stock 5.5.5.4`. Each of the last
-  two reads as stock, and a stock
-  LK reports the one `lk_build_desc` the simulator holds for the device,
-  whatever build the image came from. An LK it cannot name does not boot. A
+  two reads as stock. A stock LK reports the `lk_build_desc` firebreak's
+  survey reads from that image, so after `stock 8349` on a Dot made on 8146 it
+  reports 8349's LK, and the fastbrick firebreak then picks is 8349's. An LK
+  it cannot name does not boot. A
   restore extracts the OTA's LK before it writes it, so the Dot it leaves
   boots. A cache from before the folder named its device holds `stock-<build>`
   instead, which that glob does not match, so a Dot carrying an LK from one of
   those does not boot: clear the simulator's cache, or restore once more.
+- Fire OS 5, Fire OS 6 and TWRP 3.7.0 mount `userdata` at `/data` as they
+  start, as an Echo does. TWRP 3.2.3 does not: the rooting scripts mount it
+  there themselves. `twrp wipe data` unmounts it first and mounts it again
+  after.
+- Fire OS 5.5.5.4 copies the setup for Fire OS 6 as it starts, where an Echo
+  does it once the boot completes. It writes `/data/csm2puffin` as the real
+  `csm2puffin` leaves it: the MAP database in `original/map`, a `map.db` in
+  `migrated/map`, 12 `status-reports` that read 1 and
+  `original/rollback_required.txt`, and it sets
+  `com.amazon.csm2puffin.INIT` to `MIGRATION_CSM_FINISH`. The `map.db` is a
+  SQLite `deviceData` table with a registration state and an RSA device key
+  and, as the real conversion leaves it, no `signature_algorithm`. It is not
+  converted from the MAP database. Without a MAP database it is empty.
+- Fire OS 6 4310, 4313 and 4315 with root adb finish the move as they start:
+  with `rollback_required.txt` and a non-empty `map.db`, they copy it to
+  `/data/ace/kvstorage/map.db`, delete `original` and `migrated`, and set
+  `MIGRATION_PUFFIN_FINISH`. With an empty one they set
+  `MIGRATION_PUFFIN_FAIL`, and the rollback that follows on an Echo is not
+  modeled. A 4315 without root adb is not entered, so it moves nothing.
 - The build comes from `build.prop` at the root of `system_X`, where Fire
   OS 5 keeps it, or from `system/build.prop`, where Fire OS 6's
   system-as-root image keeps it.
@@ -296,7 +393,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   reads a slot it cannot mount as one it could not block, so an unformatted
   `system_b` stops that run.
 
-## What is modelled
+## What is modeled
 
 - `adb`, `fastboot`, `getprop`, `setprop`, `su`, `id` under Fire OS, `bcbtool`,
   `pm`, `dumpsys`, `getenforce` and `reboot` are stubs. `twrp install` writes a
@@ -314,7 +411,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - Not as Magisk: glibc's `getopt_long`, where Magisk has bionic's; names
   other than `root`, `system` and `shell` read as a number, where bionic
   knows every Android id; and `-s`, `-l`, `-p` and `-M` change nothing. Its
-  own PTY, which Magisk opens when stdin is a terminal, is not modelled. It
+  own PTY, which Magisk opens when stdin is a terminal, is not modeled. It
   exits with the command's status.
 - Under uid 2000, `setprop` sets only `debug.*`, `log.*`,
   `service.adb.root`, `service.adb.tcp.port` and `sys.powerctl`, which AOSP
@@ -325,7 +422,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   reboot. It returns at once, where 5.1's waits for the reboot.
 - `/sdcard` and `/data/local/tmp` are container folders. They have no size
   limit, and a format of `userdata` does not empty them. `/sdcard` is `0777`:
-  its FUSE modes are not modelled.
+  its FUSE modes are not modeled.
 - boot0 holds a preloader when it starts `EMMC_BOOT` and holds `BRLYT` at
   0x200. Otherwise the Dot boots into the bootrom. So amonet v1.1.0's
   `EMMC_BOOT` and zeros, and firebreak's zeros, both reach it. Nothing else in
@@ -383,7 +480,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - `/tmp/ota-decoy` is a 64 MiB tmpfs, so a `dd` with no `count` there stops.
 - bboe2 also points `boot_a` and `boot_b` at `boot_a_x` and `boot_b_x` when
   they exist, and keeps amonet's as `boot_X_amonet`.
-- Not modelled: `/dev/block/other-lk`, `other-system` and `other-boot`,
+- Not modeled: `/dev/block/other-lk`, `other-system` and `other-boot`,
   `/dev/block/current-boot` and `current-system`, `/dev/block/bootdevice`,
   `/dev/block/by-name` and `/dev/block/platform/bootdevice`. A command that
   names one finds nothing.
@@ -439,7 +536,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   whole, so a failed pull leaves an existing file alone, as adb does. Any
   failure to read reads as a missing source. A Dot that restarts during the
   copy cuts it, as `push` is cut, and leaves no partial file.
-- 3.2.3's `__bionic_open_tzdata` lines are not modelled. Nor is what `-x`
+- 3.2.3's `__bionic_open_tzdata` lines are not modeled. Nor is what `-x`
   makes a protocol `adbd` do.
 
 ### fastboot
@@ -546,7 +643,7 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
 - `0x5000` reads any address at any length. Whether the real payload bounds
   either is not known.
 - The `0x3000` reboot hands the Dot back to the boot rules, 3 s later.
-- The port is not modelled: the short, the watchdog and USB packet sizes do
+- The port is not modeled: the short, the watchdog and USB packet sizes do
   not exist here, and the preloader offers no `0e8d:2000` serial port.
 - `ports.py` also replaces `firebreak.identify.usb_devices`, so a run never
   sees the host's own USB devices. It lists the simulated Dot as `AEOBC`
@@ -592,7 +689,11 @@ The simulator accepts these, where a real Dot may not:
 ## The port
 
 - `dot.py create` makes a virtualenv in `~/.cache/firebreak-sim/venv` and
-  installs firebreak's pinned dependencies there with `uv`. Without pyserial
+  installs firebreak's pinned dependencies there with `uv`. It makes the
+  virtualenv with `uv venv --python 3.12` when there is none, or when its
+  Python is older than 3.12, firebreak's floor: `dot.py` runs under whatever
+  `python3` comes first, and on a Mac with nothing installed that is Apple's
+  3.9.6, which cannot import firebreak. A newer virtualenv stays. Without pyserial
   there, every run that reached a bootrom stopped with `No module named
   'serial'`, and only the runs that never left fastboot passed. A
   `.pth` file there imports `ports.py` at every start, so the children that a
@@ -623,6 +724,9 @@ The simulator accepts these, where a real Dot may not:
   sends its transfer the same way and answers an empty string, as the real
   one does through `sudo`, which swallows the transfer's error. It raises
   `NotThereError` when the Echo is not in its bootrom, as `found` does.
+- `ports.py` also gives `firebreak.mediatek.usbdl` a `time` whose `monotonic`
+  counts real time, so its deadlines for the bootrom's answers do not run
+  K times fast.
 - The bootrom serves a control transfer while it waits for its next byte, so
   a trigger can start stage 1 while the data stream is idle. The wait for a
   reply is real time, 5 s: on the fast clock it was 0.25 s at the default
@@ -697,7 +801,15 @@ bound K:
   has been stock-fastboot for 10 minutes".
 - firebreak waits 5 s for a 64-block payload read. At K=100 and at K=200, 1
   of the 3 runs from no light stopped there, with 25,550 and 26,572 of
-  32,772 bytes.
+  32,772 bytes. On 2026-11-29 runs stopped the same way at K=20, with 4 Dots
+  on a 4-CPU runner: a donut's `twrp --force` read none of 32,768 bytes of its
+  IDME, and a donut's `unlock` read 28,665 of a TEE block it wrote. Holding
+  the clock for each read was not enough: the deadline is
+  `firebreak.mediatek.usbdl`'s, and it ran on between the reads. So
+  `ports.py` gives that module a `time.monotonic` that counts real time, and
+  its 5 s read deadline and 10 s handshake are both real time, as a control
+  transfer's reply already was. 8 Dots on a Mac, with busy loops on all 10
+  of its Docker CPUs, did not stop either way, so only CI shows the change.
 - At K=20 all 18 runs rooted, 6 at a time. At K=100, 2 of 6 stopped, and at
   K=200, 4 of 6.
 
@@ -765,11 +877,12 @@ summary line, and includes `create` and `snapshot`.
   not that it never started. It writes there only to complain. Reading it the
   other way round sent one hunt for the cause of a bootrom that never ran well
   past the three faults that stopped it.
-- `venv` leaves an existing `bin/python` alone, so a pruned or upgraded pyenv
-  version leaves the simulator's own symlink pointing at nothing. `make_venv`
-  passes `--clear` for that: without it, it ran the interpreter it had just
-  failed to find and `create` died with a bare `FileNotFoundError`, for every
-  scenario and not only the ones that reach the bootrom.
+- A virtualenv's `bin/python` links to the Python it was made from, so a
+  pruned or upgraded pyenv version left the simulator's link pointing at
+  nothing. `make_venv` rebuilds a virtualenv whose `bin/python` does not run,
+  and passes `--clear` for that: without it, Python's own `venv` kept the dead
+  link, and `create` died with a bare `FileNotFoundError`, for every scenario
+  and not only the ones that reach the bootrom.
 - `dd if=/dev/zero` onto a regular file with no `count` does not stop at the
   file's end. One filled Docker's disk. The container was gone, but its loop
   devices still held the deleted file, so the space came back only after a

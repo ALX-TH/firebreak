@@ -35,8 +35,10 @@ from firebreak.fireos import (
     UPDATER,
     adb_key,
     build_number,
+    from_fireos5_twrp,
     hide_updater,
     install_steps,
+    leave_fireos5,
     outdated,
     stage_install_fireos,
     stage_install_fireos6,
@@ -46,7 +48,7 @@ from firebreak.fireos import (
     system_image,
 )
 from firebreak.host import adb_shell, run
-from firebreak.identify import check_target, fastboot_driver_missing
+from firebreak.identify import NO_FASTBOOT_DRIVER, DriverWatch, check_target
 from firebreak.kamakiri_step import authorized, kamakiri_step
 from firebreak.mediatek.libusb import ELEVATES
 from firebreak.plugin import FireOs5, FireOs6
@@ -70,6 +72,7 @@ from firebreak.ui import (
     passed,
     say,
     show,
+    this_command,
     title,
     warn,
 )
@@ -87,7 +90,7 @@ from firebreak.unlock import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from firebreak.plugin import Device, Unlock
+    from firebreak.plugin import Device, Target, Unlock
 
     Need = Download | Callable[[], object]
 
@@ -95,8 +98,6 @@ if TYPE_CHECKING:
 AHEAD = {State.STOCK_BOOTED: State.STOCK_FASTBOOT}
 BOOTROMS = frozenset({State.BOOTROM, State.NONE})
 DOWNLOADS: list[Need] = []
-DRIVER_CHECK = 10
-DRIVER_MISSES = 2
 FIREOS5_ROOTED = {
     State.ROOTED,
     State.AMONET_FIREOS5_BBOE_BOOTED,
@@ -109,12 +110,6 @@ INSTALLED_FROM = {
     State.UNLOCKED_BOOTED: frozenset({State.UNLOCKED_TWRP}),
 }
 KAMAKIRI_REBOOTS = frozenset({State.UNLOCKED_BOOTED, State.BOOTED})
-NO_FASTBOOT_DRIVER = (
-    "Windows sees an Echo in fastboot mode, but fastboot does not, so its driver"
-    " is missing. Install the drivers from"
-    " https://github.com/bboe/firebreak#windows in an administrator PowerShell."
-    " The run continues when fastboot sees the Echo."
-)
 POWER_CYCLE = 60
 RESTARTS = 5
 STOCK_QUIET = 5 * MINUTE
@@ -165,6 +160,36 @@ def bootrom_chain() -> Chain:
 
 def bootrom_needs(*, unlock: Unlock) -> tuple[Need, ...]:
     return (unlock.source, FASTBRICKS[ARGUMENTS.target.device].source)
+
+
+def credit_note(*, target: Target) -> None:
+    unlock = target.unlock
+    if unlock is None:
+        return
+    blocks = []
+    if unlock.author:
+        blocks.append(
+            filled(
+                text=f"{unlock.family}, the unlock this run used, is the work of"
+                f" {unlock.author.name}: {unlock.author.home}"
+            )
+        )
+        if unlock.author.support:
+            blocks.append(
+                filled(
+                    text="If this tool helped bring new life to an old device,"
+                    f" consider supporting {unlock.author.short_name}'s continued"
+                    " unlocking work:"
+                )
+                + "".join(f"\n  - {link}" for link in unlock.author.support)
+            )
+    if target.device.thread:
+        blocks.append(
+            filled(text=f"Unlock thread for the {target.device.title}:")
+            + f"\n{target.device.thread}"
+        )
+    if blocks:
+        show(text="\n\n".join(blocks) + "\n")
 
 
 def fireos5_stages() -> dict[State, Stage]:
@@ -250,7 +275,7 @@ def fireos6_stages() -> dict[State, Stage]:
     return {
         State.AMONET_FIREOS5_TWRP: Stage(
             needs=(*installed, *amonet_sources()),
-            run=install,
+            run=functools.partial(from_fireos5_twrp, install=install),
             steps=4,
             then=State.UNLOCKED_TWRP,
         ),
@@ -265,12 +290,16 @@ def fireos6_stages() -> dict[State, Stage]:
         ),
         State.AMONET_FIREOS5_BBOE_TWRP: Stage(
             needs=(*installed, *amonet_sources()),
-            run=install,
+            run=functools.partial(from_fireos5_twrp, install=install),
             steps=4,
             then=State.UNLOCKED_TWRP,
         ),
     } | {
-        state: stage
+        state: dataclasses.replace(
+            stage, run=functools.partial(leave_fireos5, reboot=stage.run)
+        )
+        if state in FIREOS5_ROOTED
+        else stage
         for state, stage in reboot_stages().items()
         if state in FIREOS5_ROOTED or state == State.UNLOCKED_BOOTED
     }
@@ -352,7 +381,8 @@ def nothing_to_restore(*, device: Device) -> str:
         )
     return (
         f"{lead} However, if you unlocked it with amonet v2, hold its + button"
-        " while you plug it in. That starts its TWRP. Then run this again."
+        " while you plug it in. That starts its TWRP. Then run"
+        f" {this_command()} again."
     )
 
 
@@ -468,8 +498,7 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
     printed = None
     awaiting = None
     deadline = None
-    driver_check = 0.0
-    driver_misses = 0
+    watch = DriverWatch()
     prompted = False
     restarts = 0
     since = 0.0
@@ -646,6 +675,8 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                 seen = None
                 continue
             warn(text=f"The {title()} is rooted: {version}, with root adb{locked()}.")
+            if done:
+                credit_note(target=target)
             cache_note()
             return
         if target.unlock is None and (
@@ -716,6 +747,8 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                 text=f"The {title()} is rooted: {version}, SELinux {selinux},"
                 f" {UPDATER} hidden{locked()}."
             )
+            if done:
+                credit_note(target=target)
             cache_note()
             return
         if (
@@ -789,15 +822,8 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                     f" {shown(current=current)} for"
                     f" {WAIT // 60} minutes. " + again()
                 )
-            if (
-                current == State.NONE
-                and driver_misses < DRIVER_MISSES
-                and time.monotonic() >= driver_check
-            ):
-                driver_check = time.monotonic() + DRIVER_CHECK
-                driver_misses = driver_misses + 1 if fastboot_driver_missing() else 0
-                if driver_misses == DRIVER_MISSES:
-                    warn(text=NO_FASTBOOT_DRIVER)
+            if current == State.NONE and watch.confirmed():
+                warn(text=NO_FASTBOOT_DRIVER)
             if (
                 current == State.NONE
                 and awaiting == State.UNLOCKED_BOOTED

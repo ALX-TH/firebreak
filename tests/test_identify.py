@@ -4,6 +4,7 @@ import dataclasses
 import plistlib
 import re
 import subprocess
+import sys
 import types
 from typing import TYPE_CHECKING
 
@@ -140,6 +141,22 @@ def test_a_dot_in_fastboot_is_named_by_its_product(
     assert identify.identify() == identify.Identity(
         device=RADAR, how="fastboot product RADAR"
     )
+
+
+def test_a_driver_watch_confirms_two_misses_ten_seconds_apart(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    answers = iter([True, False, True, True])
+    monkeypatch.setattr(name="monotonic", target=identify.time, value=lambda: clock[0])
+    monkeypatch.setattr(
+        name="fastboot_driver_missing", target=identify, value=lambda: next(answers)
+    )
+    watch = identify.DriverWatch()
+    seen = []
+    for clock[0] in (0, 5, 10, 20, 30, 40, 50):
+        seen.append(watch.confirmed())
+    assert seen == [False, False, False, False, True, False, False]
 
 
 @pytest.mark.parametrize(
@@ -376,8 +393,9 @@ def test_a_recovery_that_does_not_answer_names_no_device(
 
 def test_a_short_gesture_names_where_to_short_the_device_it_is_given() -> None:
     assert "R60" in identify.short_gesture(device=BISCUIT)
-    assert "No one has found the Echo (2nd Generation)'s test point" in (
-        identify.short_gesture(device=RADAR)
+    assert "R60" in identify.short_gesture(device=RADAR)
+    assert "No one has found the Echo Show 8 (1st Generation)'s test point" in (
+        identify.short_gesture(device=CROWN)
     )
     assert "without --device: biscuit, donut, radar" in identify.short_gesture(
         device=None
@@ -451,6 +469,29 @@ def test_a_usb_device_prints_only_the_start_of_its_serial() -> None:
     )
 
 
+def test_a_wait_for_a_device_name_names_a_missing_fastboot_driver_once(
+    *, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connected(monkeypatch=monkeypatch)
+    monkeypatch.setattr(name="short", target=identify.SESSION, value=False)
+    clock = [0.0]
+    monkeypatch.setattr(name="monotonic", target=identify.time, value=lambda: clock[0])
+    monkeypatch.setattr(
+        name="fastboot_driver_missing", target=identify, value=lambda: True
+    )
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        if clock[0] >= 60:
+            connected(fastboot="RADAR", monkeypatch=monkeypatch)
+
+    monkeypatch.setattr(name="sleep", target=identify.time, value=sleep)
+    assert identify.named_device().device == RADAR
+    joined = " ".join(capsys.readouterr().out.split())
+    assert joined.count("so its driver is missing") == 1
+    assert "The run continues when fastboot sees the Echo." in joined
+
+
 def test_android_serial_matches_whatever_its_case(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -482,6 +523,9 @@ def test_each_platform_uses_its_own_reader(
     assert identify.usb_devices() == [AEOBC]
 
 
+@pytest.mark.skipif(
+    condition=sys.platform == "win32", reason="a Windows file name cannot hold a colon"
+)
 def test_linux_reads_sysfs(
     *, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
@@ -639,8 +683,8 @@ def test_the_report_lines_name_the_device_and_its_usb_devices(
     if not usb:
         device = "not known, by its USB product nothing"
     assert identify.identity_lines() == [
-        identify.labelled(label="device", value=device),
-        *([identify.labelled(label="usb", value=AEOBC)] if usb else []),
+        identify.labeled(label="device", value=device),
+        *([identify.labeled(label="usb", value=AEOBC)] if usb else []),
     ]
 
 
