@@ -113,8 +113,14 @@ skip_install = true
 [tool.tox.env.test]
 base_python = [{ default = "3.12", name = "TEST_PYTHON", replace = "env" }]
 commands = [
-    ["coverage", "run", "-m", "pytest", { replace = "posargs", extend = true }],
-    ["coverage", "combine", "--quiet"],
+    [
+        "pytest",
+        "--cov",
+        "--cov-report=",
+        "-n",
+        "auto",
+        { replace = "posargs", extend = true },
+    ],
     ["coverage", "report"],
     ["coverage", "html", "--quiet"],
     ["coverage", "json", "--quiet"],
@@ -125,6 +131,6 @@ commands = [
     ],
 ]
 depends = ["build"]
-deps = ["coverage==7.10.7", "pytest"]
+deps = ["coverage==7.10.7", "pytest", "pytest-cov==7.1.0", "pytest-xdist==3.8.0"]
 extras = ["brotli"]
 package = "wheel"

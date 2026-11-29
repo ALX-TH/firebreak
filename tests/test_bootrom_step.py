@@ -415,7 +415,12 @@ def test_a_dead_emmc_with_the_short_on_blames_the_short(*, rig: Rig) -> None:
     assert rig.written == []
 
 
-def test_a_dot_whose_bootloaders_name_no_product_stops_the_run(*, rig: Rig) -> None:
+def test_a_dot_whose_bootloaders_name_no_product_stops_the_run(
+    *, monkeypatch: pytest.MonkeyPatch, rig: Rig
+) -> None:
+    monkeypatch.setattr(
+        name="argv", target=bootrom_step.sys, value=["firebreak", "unlock"]
+    )
     rig.lks = dict.fromkeys(LK_FIRST.values(), bytes(512))
     bootrom_step.SESSION.short = True
     with pytest.raises(FatalError, match="neither lk_a nor lk_b") as caught:
