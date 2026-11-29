@@ -49,6 +49,7 @@ jobs:
           - { device: biscuit, run: biscuit-factory-reset, select: biscuit-factory-reset }
           - { device: biscuit, run: biscuit-fireos5-move, select: biscuit-fireos5-move }
           - { device: biscuit, run: biscuit-stock, select: biscuit-stock }
+          - { device: biscuit, run: biscuit-stock-then-unlock, select: after_a_stock_write }
           - { device: biscuit, run: biscuit-unlock, select: biscuit-unlock }
           - { device: donut, run: donut-entries, select: "test_an_entry and donut" }
           - { device: donut, run: donut-stock, select: donut-stock }

@@ -34,14 +34,16 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   from its simulated stock, the default 8349, which it roots in place, `unlock`
   on a biscuit from 8146 and a radar from 6436, which fastbricks on the 2022 LK
   and then installs 8349, the Fire OS 5 move, `--factory-reset`, which writes
-  Fire OS 6 over userdata, `stock` on a biscuit and a donut, and a radar backup
-  and its restore. The entry tests cover the entry commands. The two older
-  stocks are there for the Fire OS 6 install and the 2022 fastbrick, which a
-  start on 8349 never reaches. Otherwise which build a route starts from is the
-  unit tests' concern, so no test repeats a route per build. The entry tests run
-  firebreak twice per case; the route tests run `run.sh` once per route, a radar
-  backup and its restore included, and need firebreak's exit status 0 and its
-  verdict. Each test's logs are in its pytest temporary folder.
+  Fire OS 6 over userdata, `stock` on a biscuit and a donut, a radar backup and
+  its restore, and on a biscuit made on 8146 a `stock` and then an `unlock`,
+  which must take 8349's fastbrick. The entry tests cover the entry commands.
+  The two older stocks are there for the Fire OS 6 install and the 2022
+  fastbrick, which a start on 8349 never reaches. Otherwise which build a route
+  starts from is the unit tests' concern, so no test repeats a route per build.
+  The entry tests run firebreak twice per case; the route tests run `run.sh`
+  once per route, a radar backup and its restore included, and need firebreak's
+  exit status 0 and its verdict. Each test's logs are in its pytest temporary
+  folder.
 - `.github/workflows/simulator.yml` runs them on GitHub's Ubuntu runners,
   one job per route or per device's entry commands, all at once. A pull
   request or a push to main that touches `firebreak/`, `simulator/`,
@@ -334,9 +336,10 @@ python3 simulator/trace.py --commands OUT.jsonl  # with the payload commands per
   unlocks it: amonet-radar's `lk.bin` is radar 5.5.5.4's own LK, which the
   OTA pads with zeros to a whole 4 KiB, so an extracted 5.5.5.4 LK matches
   `lk_a` both after the fastbrick and after `stock 5.5.5.4`. Each of the last
-  two reads as stock, and a stock
-  LK reports the one `lk_build_desc` the simulator holds for the device,
-  whatever build the image came from. An LK it cannot name does not boot. A
+  two reads as stock. A stock LK reports the `lk_build_desc` firebreak's
+  survey reads from that image, so after `stock 8349` on a Dot made on 8146 it
+  reports 8349's LK, and the fastbrick firebreak then picks is 8349's. An LK
+  it cannot name does not boot. A
   restore extracts the OTA's LK before it writes it, so the Dot it leaves
   boots. A cache from before the folder named its device holds `stock-<build>`
   instead, which that glob does not match, so a Dot carrying an LK from one of

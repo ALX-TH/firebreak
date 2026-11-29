@@ -5,7 +5,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import HERE, verdict
+from conftest import HERE, WORK, dot, firebreak, verdict
 
 if TYPE_CHECKING:
     import pathlib
@@ -125,6 +125,35 @@ def test_a_route_reaches_its_target(
     )
     assert status == 0, verdict(said=said)
     assert want in said, verdict(said=said)
+
+
+@pytest.mark.biscuit
+@pytest.mark.usefixtures("simulated")
+def test_an_unlock_after_a_stock_write_takes_the_new_lks_fastbrick(
+    *, tmp_path: pathlib.Path
+) -> None:
+    created = dot(
+        "create",
+        "--device",
+        "biscuit",
+        "--runner",
+        str(os.getpid()),
+        "--start",
+        "twrp",
+        "--stock",
+        "8146",
+    )
+    assert created.returncode == 0, created.stdout + created.stderr
+    trace = WORK / "trace.jsonl"
+    said = firebreak(arguments=["stock"], log=tmp_path / "stock.log", seconds=1800)
+    assert "Stock 8349 is written" in said, verdict(said=said)
+    stocked = len(trace.read_bytes())
+    said = firebreak(arguments=["unlock"], log=tmp_path / "unlock.log", seconds=1800)
+    assert "is rooted: Fire OS 6" in said, verdict(said=said)
+    dot("halt")
+    unlocked = trace.read_bytes()[stocked:]
+    assert b"fastbrick-20260617.img" in unlocked
+    assert b"fastbrick-20221007.img" not in unlocked
 
 
 @pytest.mark.parametrize(

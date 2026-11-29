@@ -79,6 +79,12 @@ with open(node, "r+b") as disk:
 BOOT_SECONDS = float(os.environ.get("FIREBREAK_SIM_BOOT_SECONDS", "3"))
 BY_NAME = "/dev/block/platform/mtk-msdc.0/by-name"
 DEFAULT_STOCK = "8349"
+DESCRIBE = """\
+import pathlib, sys
+from firebreak.survey import build_description
+for path in sys.argv[1:]:
+    print(build_description(data=pathlib.Path(path).read_bytes()))
+"""
 DETACH_SHELL = "mkdir -p /sim/run && cat > /sim/run/loops && /sim/bin/sim-boot detach"
 DONUT_TABLE = (
     ("kb", 2048, 2048),
@@ -318,11 +324,13 @@ def adb(*, arguments: list[str]) -> int:  # ruff: ignore[complex-structure, too-
 def boot(*, into: str, state: dict) -> None:
     sim_boot(action="boot", state=state)
     known = state["known"]
-    known["lk"]["stock"] = stock_lks(
+    known["stock_lks"] = stock_lks(
         cache=pathlib.Path(state["cache"]),
         description=state["stock_lk"],
         device=state["device"],
+        named=known.get("stock_lks", []),
     )
+    known["lk"]["stock"] = [found[:2] for found in known["stock_lks"]]
     spec = {
         "prefixes": {
             "expdb": sizes(table=known.get("kaeru", {})),
@@ -560,7 +568,10 @@ def decide(*, facts: dict, into: str, state: dict) -> dict:  # ruff: ignore[comp
         return {"mode": "preloader", "why": "lk_a holds no LK this simulator knows"}
     if "kit" in spec:
         return decide_kamakiri(facts=facts, into=into, lk=lk, state=state)
-    description = {"stock": state["stock_lk"], "v1": LK_FIREOS5}.get(lk, spec["v2_lk"])
+    description = {
+        "stock": stock_description(facts=facts, state=state),
+        "v1": LK_FIREOS5,
+    }.get(lk, spec["v2_lk"])
     marker = (lk == "v1" and facts.get("expdb_fastboot")) or (
         lk == "v2" and facts.get("misc_fastboot")
     )
@@ -659,7 +670,7 @@ def decide_kamakiri(*, facts: dict, into: str, lk: str, state: dict) -> dict:  #
     known = state["known"]
     none = {"mode": "none", "why": ""}
     kaeru = identify(prefixes=facts["prefixes"].get("expdb", {}), table=known["kaeru"])
-    description = state["stock_lk"]
+    description = stock_description(facts=facts, state=state)
     slot = facts["active"] or "a"
     marker = kaeru and facts.get("misc_bootonce")
     recovering = kaeru and facts.get("misc_recovery")
@@ -725,6 +736,18 @@ def decide_kamakiri(*, facts: dict, into: str, lk: str, state: dict) -> dict:  #
             "uid": 0,
         }
     return {"lk": lk, "mode": "unauthorized"}
+
+
+def described(*, paths: list[pathlib.Path]) -> list[str]:
+    if not paths:
+        return []
+    return subprocess.run(
+        [str(WORK / "venv" / "bin" / "python"), "-c", DESCRIBE, *map(str, paths)],
+        capture_output=True,
+        check=True,
+        env={**os.environ, "PYTHONPATH": str(HERE.parent)},
+        text=True,
+    ).stdout.splitlines()
 
 
 def destroy() -> None:
@@ -1621,6 +1644,18 @@ def start_bootrom() -> None:
         )
 
 
+def stock_description(*, facts: dict, state: dict) -> str:
+    prefixes = facts["prefixes"].get("lk_a", {})
+    return next(
+        (
+            found
+            for size, digest, found in state["known"].get("stock_lks", [])
+            if prefixes.get(str(size)) == digest
+        ),
+        state["stock_lk"],
+    )
+
+
 def stock_lk(*, cache: pathlib.Path, description: str, device: str) -> bytes:
     if "kit" in DEVICES[device]:
         with zipfile.ZipFile(cache / DEVICES[device]["kit"]) as kit:
@@ -1632,14 +1667,24 @@ def stock_lk(*, cache: pathlib.Path, description: str, device: str) -> bytes:
     )
 
 
-def stock_lks(*, cache: pathlib.Path, description: str, device: str) -> list[list]:
-    extracted = sorted((SIM_CACHE / TOOL_CACHE).glob(f"stock-{device}-*/lk.img"))
-    return measured(
-        images=[
-            stock_lk(cache=cache, description=description, device=device),
-            *(path.read_bytes() for path in extracted),
-        ]
-    )
+def stock_lks(
+    *, cache: pathlib.Path, description: str, device: str, named: list[list]
+) -> list[list]:
+    own = stock_lk(cache=cache, description=description, device=device)
+    found = [[len(own), md5(data=own), description]]
+    known = {digest: name for _, digest, name in named}
+    unnamed = []
+    for path in sorted((SIM_CACHE / TOOL_CACHE).glob(f"stock-{device}-*/lk.img")):
+        data = path.read_bytes()
+        digest = md5(data=data)
+        found.append([len(data), digest, known.get(digest)])
+        if digest not in known:
+            unnamed.append(path)
+    names = iter(described(paths=unnamed))
+    for entry in found:
+        if entry[2] is None:
+            entry[2] = next(names)
+    return found
 
 
 def stock_rpmb() -> bytes:
