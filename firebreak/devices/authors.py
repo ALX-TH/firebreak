@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from firebreak.plugin import Author
 
+GAMER92000 = Author(
+    home="https://github.com/Gamer92000",
+    name="Julian Imhof",
+    short_name="Julian",
+)
 RORTIZ2 = Author(
     home="https://github.com/R0rt1z2",
     name="Roger Ortiz (Rortiz2)",

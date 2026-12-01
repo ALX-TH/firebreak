@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from firebreak.devices import BISCUIT, DEFAULTS, FASTBRICKS, KAMAKIRI_UNLOCKS, TARGETS
+from firebreak.devices import (
+    BISCUIT,
+    DEFAULTS,
+    FASTBRICKS,
+    KAMAKIRI_UNLOCKS,
+    LOADER_UNLOCKS,
+    TARGETS,
+)
 from firebreak.devices.biscuit import (
     BUILDS,
     UNLOCK_TO_FIREOS5,
@@ -23,13 +30,15 @@ def test_each_device_s_unlocks_and_default_build_are_its_own() -> None:
             config.fastbrick,
             config.fireos5_chain and config.fireos5_chain.unlock,
             config.kamakiri_unlock,
+            config.loader_unlock,
         )
         assert all(each.device == config.device for each in unlocks if each)
         assert not config.builds or config.default_build in config.builds
 
 
 def test_each_device_with_a_target_names_the_unlock_its_fastbricks_are_in() -> None:
-    assert set(TARGETS) <= set(FASTBRICKS) | set(KAMAKIRI_UNLOCKS)
+    assert set(TARGETS) <= set(FASTBRICKS) | set(KAMAKIRI_UNLOCKS) | set(LOADER_UNLOCKS)
+    assert all(unlock.device == device for device, unlock in LOADER_UNLOCKS.items())
     assert all(FASTBRICKS[device].device == device for device in FASTBRICKS)
 
 

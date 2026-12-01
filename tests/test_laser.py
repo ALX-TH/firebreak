@@ -20,8 +20,7 @@ from firebreak.ui import FatalError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from typing_extensions import Self
+    from typing import Self
 
 PORT = "/dev/ttyACM0"
 SERIAL = "TEST1234"
@@ -44,8 +43,8 @@ class Port:
 class StubTransport:
     failing: tuple[str, int] | None = None
 
-    def __init__(self, serial: str) -> None:
-        assert serial == SERIAL
+    def __init__(self, serial: str | None) -> None:
+        self.serial = serial
         self.calls: list[tuple] = []
         self.counts: dict[str, int] = {}
 
@@ -58,6 +57,7 @@ class StubTransport:
 
     def load(self, data: bytes) -> None:
         self.calls.append(("load", data))
+        self.serial = self.serial or SERIAL
 
     def rehearse(self, data: bytes) -> None:
         self.calls.append(("rehearse", data))
@@ -171,7 +171,6 @@ def make_bundle(
         "format": 1,
         "images": {},
         "product": "laser",
-        "serial": SERIAL,
     }
     saved: dict[str, object] = manifest["images"]  # type: ignore[assignment]
     for name, data in content.items():
@@ -195,7 +194,7 @@ def rig(
     made: list[list[tuple]] = []
 
     class Transport(StubTransport):
-        def __init__(self, serial: str) -> None:
+        def __init__(self, serial: str | None) -> None:
             super().__init__(serial)
             made.append(self.calls)
 
@@ -360,8 +359,12 @@ def test_an_echo_powered_on_too_early_is_refused(
     assert windows.uploads == []
 
 
+@pytest.mark.parametrize("serial", [None, SERIAL])
 def test_an_install_waits_for_the_echo_and_checks_it(
-    tmp_path: pathlib.Path, validated: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path,
+    validated: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    serial: str | None,
 ) -> None:
     waiting = laser.wait_adb
     made = rig(monkeypatch)
@@ -379,7 +382,7 @@ def test_an_install_waits_for_the_echo_and_checks_it(
         check=False,
         force=True,
         select_a=False,
-        serial=SERIAL,
+        serial=serial,
     )
     assert asked == [["adb", "-s", SERIAL, "get-state"]]
     assert [call[1] for call in made[-1][2:]] == [
@@ -406,10 +409,25 @@ def test_await_loader_polls_fastboot_devices(monkeypatch: pytest.MonkeyPatch) ->
         transport.await_loader()
 
 
+@pytest.mark.parametrize("serial", [None, "BUILT-FOR-ANOTHER-ECHO"])
+def test_bundle_is_not_built_for_one_serial(
+    tmp_path: pathlib.Path,
+    validated: dict[str, bytes],
+    serial: str | None,
+) -> None:
+    directory = make_bundle(tmp_path, validated)
+    path = directory / "bundle.json"
+    report = json.loads(path.read_text())
+    if serial is not None:
+        report["serial"] = serial
+    path.write_text(json.dumps(report))
+    assert laser.load_bundle(directory).checksum == sha(path.read_bytes())
+
+
 @pytest.mark.parametrize(
     "problem",
     [
-        "wrong-device",
+        "wrong-product",
         "other-build",
         "old-bundle",
         "unknown-image",
@@ -438,8 +456,8 @@ def test_bundle_rejected_before_usb(  # ruff: ignore[complex-structure, too-many
     manifest = json.loads(path.read_text())
     access = validated["access"]
     said: str | None = None
-    if problem == "wrong-device":
-        manifest["serial"] = "WRONG"
+    if problem == "wrong-product":
+        manifest["product"] = "cannoli"
     elif problem == "other-build":
         manifest["build"] = "NS6575/8348"
     elif problem == "old-bundle":
@@ -499,7 +517,7 @@ def test_bundle_rejected_before_usb(  # ruff: ignore[complex-structure, too-many
         rewrite(directory, "access", b"garbage")
         said = "Unexpected bundle image format"
     if problem in {
-        "wrong-device",
+        "wrong-product",
         "other-build",
         "old-bundle",
         "unknown-image",
@@ -508,7 +526,7 @@ def test_bundle_rejected_before_usb(  # ruff: ignore[complex-structure, too-many
     }:
         path.write_text(json.dumps(manifest))
     with pytest.raises(FatalError) as stopped:
-        laser.load_bundle(directory, SERIAL)
+        laser.load_bundle(directory)
     assert said is None or said in stopped.value.message
 
 
@@ -534,6 +552,27 @@ def test_fastboot_devices_failure_is_fatal(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(laser.subprocess, "run", boom)
     with pytest.raises(FatalError, match="did not answer"):
         laser.fastboot_devices()
+
+
+@pytest.mark.parametrize("serial", [None, SERIAL])
+def test_fastboot_names_a_serial_only_when_one_is_given(
+    monkeypatch: pytest.MonkeyPatch, serial: str | None
+) -> None:
+    transport = laser.Transport(serial)
+    transport.serial = SERIAL
+    asked: list[list[str]] = []
+
+    def done(arguments: list[str], **_options: object) -> subprocess.CompletedProcess:
+        asked.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0, stdout=b"OKAY\n")
+
+    monkeypatch.setattr(laser.subprocess, "run", done)
+    assert transport.fastboot("getvar", "product", timeout=20).strip() == "OKAY"
+    transport.reboot()
+    assert asked == [
+        ["fastboot", *(["-s", serial] if serial else []), "getvar", "product"],
+        ["fastboot", *(["-s", serial] if serial else []), "reboot"],
+    ]
 
 
 def test_fastboot_reports_what_went_wrong(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -703,6 +742,51 @@ def test_identify_checks_identity_and_geometry(
             transport.identify()
 
 
+def test_identify_teaches_the_serial_when_none_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = laser.Transport(None)
+    geometry = {
+        "max-download-size": hex(laser.DOWNLOAD_LIMIT),
+        "product": "laser",
+        "serialno": "G0922K016303070U",
+        **{
+            "partition-size:" + name: hex(size)
+            for name, size in laser.PARTITIONS.items()
+        },
+    }
+    monkeypatch.setattr(transport, "variable", geometry.__getitem__, raising=False)
+    transport.identify()
+    assert transport.serial == "G0922K016303070U"
+    geometry["serialno"] = "not a serial!"
+    with pytest.raises(FatalError, match="gave no USB serial"):
+        transport.identify()
+    geometry["serialno"] = "ANOTHER-ECHO"
+    with pytest.raises(FatalError, match="Fastboot serial differs"):
+        transport.identify()
+    assert transport.serial == "G0922K016303070U"
+
+
+def test_in_fastboot_before_the_loader_gave_a_serial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = laser.Transport(None)
+    answers = iter([
+        "",
+        ("no permissions (missing udev rules? user is in the plugdev group?)\n"),
+        "other\tAndroid Fastboot\n",
+        f"{SERIAL}\tAndroid Fastboot\n",
+        "other\tAndroid Fastboot\n",
+    ])
+    monkeypatch.setattr(laser, "fastboot_devices", lambda: next(answers, ""))
+    assert transport.in_fastboot() is False
+    assert transport.in_fastboot() is False
+    assert transport.in_fastboot() is True
+    transport.serial = SERIAL
+    assert transport.in_fastboot() is True
+    assert transport.in_fastboot() is False
+
+
 def test_in_fastboot_recognises_the_loader(monkeypatch: pytest.MonkeyPatch) -> None:
     # what `fastboot devices` printed on 2026-11-26, the access loader in RAM: the
     # serial, a tab, a space and the USB interface's name; a stock fastboot is listed
@@ -726,7 +810,10 @@ def test_in_fastboot_recognises_the_loader(monkeypatch: pytest.MonkeyPatch) -> N
     assert transport.in_fastboot() is True
 
 
-def test_laser_cli_dispatches_without_emmc(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("serial", [None, SERIAL])
+def test_laser_cli_dispatches_without_emmc(
+    monkeypatch: pytest.MonkeyPatch, serial: str | None
+) -> None:
     def no_emmc(**_kwargs: object) -> None:
         pytest.fail("Laser entered an eMMC route")
 
@@ -738,8 +825,7 @@ def test_laser_cli_dispatches_without_emmc(monkeypatch: pytest.MonkeyPatch) -> N
         "laser",
         "--bundle",
         "bundle",
-        "--serial",
-        SERIAL,
+        *(["--serial", serial] if serial else []),
         "--check",
     )
     __main__.cli()
@@ -749,7 +835,7 @@ def test_laser_cli_dispatches_without_emmc(monkeypatch: pytest.MonkeyPatch) -> N
             "check": True,
             "force": False,
             "select_a": False,
-            "serial": SERIAL,
+            "serial": serial,
         }
     ]
 
@@ -762,8 +848,6 @@ def test_laser_cli_passes_select_a_through(monkeypatch: pytest.MonkeyPatch) -> N
         "laser",
         "--bundle",
         "bundle",
-        "--serial",
-        SERIAL,
         "--select-a",
     )
     __main__.cli()
@@ -814,8 +898,7 @@ def test_laser_cli_refuses_incomplete_or_unrelated_options(
 def test_load_bundle_verifies_and_cuts_the_system_image(
     tmp_path: pathlib.Path, validated: dict[str, bytes]
 ) -> None:
-    bundle = laser.load_bundle(make_bundle(tmp_path, validated), SERIAL)
-    assert bundle.serial == SERIAL
+    bundle = laser.load_bundle(make_bundle(tmp_path, validated))
     assert bundle.image("verity").name == "verity.img"
     assert len(bundle.system) == 1
     assert sparse.replay(bundle.system, len(SYSTEM)) == bytes(SYSTEM)
@@ -1028,6 +1111,20 @@ def test_shell_failure_is_fatal(monkeypatch: pytest.MonkeyPatch) -> None:
         laser.shell(SERIAL, "id -u")
 
 
+def test_shell_names_a_serial_only_when_one_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[list[str]] = []
+
+    def done(arguments: list[str], **_options: object) -> subprocess.CompletedProcess:
+        asked.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0, stdout=b"0\n")
+
+    monkeypatch.setattr(laser.subprocess, "run", done)
+    assert laser.shell(None, "id -u") == "0"
+    assert asked == [["adb", "shell", "id -u"]]
+
+
 def test_shell_returns_what_the_echo_said(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[list[str]] = []
 
@@ -1060,12 +1157,29 @@ def test_transport_refuses_an_odd_serial() -> None:
         with pytest.raises(FatalError, match="USB serial"):
             laser.Transport(serial)
     assert laser.Transport("dash-ok_under").serial == "dash-ok_under"
+    assert laser.Transport(None).serial is None
 
 
 def test_two_preloader_ports_are_refused(windows: Windows) -> None:
     windows.always = [PORT, "/dev/ttyACM9"]
     with pytest.raises(FatalError, match="Multiple preloader ports"):
         laser.through_window(b"loader", fresh=False, seconds=2)
+
+
+def test_wait_adb_names_a_serial_only_when_one_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[list[str]] = []
+
+    def run(arguments: list[str], **_options: object) -> subprocess.CompletedProcess:
+        asked.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0)
+
+    monkeypatch.setattr(laser.subprocess, "run", run)
+    monkeypatch.setattr(laser.time, "monotonic", iter([0, 1]).__next__)
+    monkeypatch.setattr(laser, "shell", lambda *_a, **_k: "laser")
+    laser.wait_adb(None, seconds=240)
+    assert asked == [["adb", "get-state"]]
 
 
 def test_wait_adb_waits_for_the_echo_and_names_the_way_back(

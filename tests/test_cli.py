@@ -108,14 +108,44 @@ def test_survey_takes_options_before_it(*, tmp_path: pathlib.Path) -> None:
         (["report", "--force"], "unrecognized arguments: --force"),
         (["report", "8149"], "unrecognized arguments: 8149"),
         (["--factory-reset", "write-test"], "write-test takes no --factory-reset"),
-        (["cannoli-upgrade"], "Cannoli requires --bundle and --serial"),
         (
-            ["cannoli-upgrade", "--bundle", "x", "--serial", "S"],
-            "cannoli-upgrade requires --ota-parts",
+            ["unlock", "--device", "cannoli", "--factory-reset"],
+            "unlock takes no --factory-reset",
         ),
         (
-            ["cannoli-upgrade", "--device", "radar"],
-            "cannoli-upgrade takes only --device cannoli",
+            ["backup", "--device", "cannoli"],
+            "cannoli takes unlock and stock only",
+        ),
+        (
+            ["short", "--device", "cannoli"],
+            "is not shorted: its unlock starts in its bootloader's USB loader",
+        ),
+        (
+            ["unlock", "--device", "donut", "--bundle", "anywhere"],
+            "Bundle options require --device laser",
+        ),
+        (
+            ["unlock", "--overlay", "anywhere.zip"],
+            "--overlay goes with --device cannoli and unlock",
+        ),
+        # stock takes no layer: its parser knows no --overlay at all
+        (
+            ["stock", "--device", "cannoli", "--overlay", "anywhere.zip"],
+            "unrecognized arguments: --overlay",
+        ),
+        (
+            [
+                "unlock",
+                "--device",
+                "cannoli",
+                "--overlay",
+                str(ROOT / "pyproject.toml"),
+            ],
+            "not a ZIP archive",
+        ),
+        (
+            ["unlock", "--device", "cannoli", "--overlay", "nowhere.zip"],
+            "the layer cannot be read",
         ),
     ],
 )

@@ -8,6 +8,7 @@ import pytest
 import update_checker
 
 from firebreak import __main__ as main
+from firebreak import identify
 from firebreak.devices import BISCUIT, BUILDS, DEFAULTS, RADAR, TARGETS
 
 if TYPE_CHECKING:
@@ -190,6 +191,41 @@ def test_a_flag_is_refused_on_a_command_that_does_not_take_it(
     with pytest.raises(SystemExit):
         main.parsed()
     assert message in capsys.readouterr().err
+
+
+def test_a_loader_route_named_with_device_waits_for_no_echo_on_usb(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A stock Dot 5 shows nothing on USB: with --device cannoli the route is taken as
+    # named, where waiting for the Echo to say which it is never ended
+    cannoli = main.DEVICES["cannoli"]
+    ran(device=cannoli, monkeypatch=monkeypatch)
+    monkeypatch.setattr(name="choose_target", target=main, value=identify.choose_target)
+    monkeypatch.setattr(
+        name="named_device", target=identify, value=lambda: pytest.fail("waited")
+    )
+    monkeypatch.setattr(
+        name="bootrom_device",
+        target=main,
+        value=lambda: pytest.fail("read the bootrom"),
+    )
+    for command in (["unlock"], ["stock"]):
+        monkeypatch.setattr(
+            name="argv",
+            target=sys,
+            value=["firebreak", *command, "--device", "cannoli"],
+        )
+        with pytest.raises(SystemExit):
+            main.cli()
+        assert main.ARGUMENTS.target.device is cannoli
+    assert main.ARGUMENTS.target.name == "stock"
+    monkeypatch.setattr(
+        name="argv",
+        target=sys,
+        value=["firebreak", "unlock", "fireos5", "--device", "cannoli"],
+    )
+    with pytest.raises(main.FatalError, match="no fireos5 target for the Echo Dot"):
+        main.cli()
 
 
 @pytest.mark.parametrize(
@@ -547,10 +583,11 @@ def test_the_builds_list_gives_each_device_a_block_newest_first() -> None:
     blocks = main.builds_list().split("\n\n")
     assert [block.partition("\n")[0] for block in blocks] == [
         "Echo Dot (2nd Generation), 8349 when left out:",
+        "Echo Dot (5th Generation), 8349 when left out:",
         "Echo Dot (3rd Generation), 8349 when left out:",
         "Echo (2nd Generation), 8349 when left out:",
     ]
-    donut = blocks[1].split("\n")[1:]
+    donut = blocks[2].split("\n")[1:]
     assert donut[0] == "  8349          Fire OS 6.5.7.5"
     assert donut[-1] == "  1895          Fire OS 6.5.2.9"
 

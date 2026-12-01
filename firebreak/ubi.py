@@ -18,19 +18,22 @@ if TYPE_CHECKING:
 A_VOLUMES = ("system_a", "boot_a", "uboot_a")
 B_VOLUMES = ("boot_b", "uboot_b")
 BACKUP_VOLUMES = (*A_VOLUMES, *B_VOLUMES, "misc")
+ERRORS = "/tmp/firebreak-stderr"  # ruff: ignore[hardcoded-temp-file]
 MAX_VOLUME = 512 * 1024 * 1024
+MOUNT = "/mnt/firebreak"
 REMOTE_HELPER = "/tmp/firebreak-ubivol"  # ruff: ignore[hardcoded-temp-file]
 REMOTE_IMAGE = "/tmp/firebreak-image"  # ruff: ignore[hardcoded-temp-file]
+REMOTE_RAW = "/tmp/firebreak-raw"  # ruff: ignore[hardcoded-temp-file]
 
 
 class Recovery:
-    def __init__(self, serial: str) -> None:
+    def __init__(self, serial: str | None) -> None:
         require(
-            bool(re.fullmatch(r"[A-Za-z0-9_-]{4,64}", serial)),
+            serial is None or bool(re.fullmatch(r"[A-Za-z0-9_-]{4,64}", serial)),
             "Use the Echo's USB serial",
         )
         self.serial = serial
-        self.adb = ["adb", "-s", serial]
+        self.adb = ["adb", *(["-s", serial] if serial else [])]
 
     def backup(
         self, directory: pathlib.Path, volumes: dict[str, Volume], bundle: str
@@ -49,7 +52,7 @@ class Recovery:
             "bundle": bundle,
             "format": 1,
             "product": "cannoli",
-            "serial": self.serial,
+            "serial": self.serial or "",
             "volumes": {},
         }
         for name in BACKUP_VOLUMES:
@@ -129,6 +132,40 @@ class Recovery:
         actual = words[0] if words else ""
         require(actual == digest(path), "ADB staging checksum mismatch")
 
+    # Tells whether a raw MTD partition holds an image, as far as the image is long.
+    # dump_image pads the rest of the partition's last erase block with zeros, so
+    # only the image's own length is compared.
+    def raw_carries(self, partition: str, image: pathlib.Path) -> bool:
+        size = image.stat().st_size
+        found = self.shell(
+            f"dump_image {partition} {REMOTE_RAW}; "
+            f"head -c {size} {REMOTE_RAW} | sha256sum"
+        ).split()
+        return bool(found) and found[0] == digest(image)
+
+    # Has recovery mount the image it holds as SquashFS by the loop device, and read
+    # files back: the Echo's own kernel parses what firebreak wrote, before a byte of
+    # it is written to flash.
+    #
+    # Recovery's toybox 0.7.6 attaches the image and names the device in one call. Its
+    # `-f` alone fails on every free device, and says so on stderr, which the shell
+    # here does not see (2026-12-01, a Dot); the device it names lies under /dev/block.
+    def readable(self, files: dict[str, bytes]) -> None:
+        loop = self.shell(f"losetup -fsr {REMOTE_IMAGE}").strip()
+        require(
+            bool(re.fullmatch(r"/dev/(?:block/)?loop\d+", loop)),
+            "Recovery gave no loop device for the image",
+        )
+        try:
+            self.shell(f"mkdir -p {MOUNT}; mount -t squashfs -o ro {loop} {MOUNT}")
+            for path, data in files.items():
+                found = self.command("exec-out", "cat " + f"{MOUNT}/{path}")
+                require(found == data, "The Echo's kernel reads " + path + " otherwise")
+        finally:
+            # Best effort, so that it never hides why the readback stopped; toybox's
+            # loop device clears itself once unmounted, and then cannot be detached.
+            self.shell(f"umount {MOUNT} 2>/dev/null || true; losetup -d {loop} || true")
+
     def remote_digest(self, volume: Volume, size: int | None = None) -> str:
         count = volume.used if size is None else size
         require(
@@ -147,20 +184,43 @@ class Recovery:
         require(bool(re.fullmatch(r"[a-f0-9]{64}", value)), "Invalid recovery checksum")
         return value
 
-    def shell(self, command: str) -> str:
+    def shell(self, command: str, timeout: int = 180) -> str:
+        """Run a command in recovery's shell and give what it wrote to stdout.
+
+        Returns:
+            The command's output. A FatalError ends the run when the command fails,
+            saying what it wrote to stderr, or when its answer is cut off.
+
+        """
         marker = "FIREBREAK_" + secrets.token_hex(16)
+        # What the command says on stderr follows the status, and a second marker
+        # closes the answer: adb does not bring stderr to this computer by itself, and
+        # two failures on a Dot (2026-12-01) went unexplained without it.
         wrapped = (
             "(set -e; "
             + command
-            + "); result=$?; printf '\\n"
+            + ") 2>"
+            + ERRORS
+            + "; result=$?; printf '\\n"
             + marker
-            + ':%s\\n\' "$result"'
+            + ':%s\\n\' "$result"; cat '
+            + ERRORS
+            + "; rm -f "
+            + ERRORS
+            + "; printf '\\n"
+            + marker
+            + "-end\\n'"
         )
-        result = self.command("shell", wrapped).decode().replace("\r\n", "\n")
-        body, found, status = result.rpartition("\n" + marker + ":")
+        result = self.command("shell", wrapped, timeout=timeout)
+        result = result.decode().replace("\r\n", "\n")
+        body, found, answer = result.rpartition("\n" + marker + ":")
+        status, _, errors = answer.partition("\n")
+        errors, ended, trailing = errors.rpartition("\n" + marker + "-end\n")
+        lines = (errors if errors.strip() else body).strip().splitlines()
         require(
-            bool(found) and status.strip() == "0",
-            "Recovery command failed or its response was truncated",
+            found and ended and not trailing.strip() and status.strip() == "0",
+            "Recovery command failed or its response was truncated"
+            + (f": {lines[-1][-200:]}" if lines else ""),
         )
         return body.strip()
 
@@ -217,12 +277,24 @@ class Recovery:
         )
         return volumes
 
-    def write(self, volume: Volume, image: pathlib.Path) -> None:
+    def write(
+        self,
+        volume: Volume,
+        image: pathlib.Path,
+        squashfs: dict[str, bytes] | None = None,
+    ) -> None:
+        """Write an image to a UBI volume and read it back.
+
+        With `squashfs`, the files the image holds by path: recovery has its kernel
+        read them first, from the image as it lies in recovery's memory.
+        """
         require(
             0 < image.stat().st_size <= volume.capacity, "Image exceeds UBI capacity"
         )
         self.unmounted({volume.name: volume})
         self.push(image, REMOTE_IMAGE)
+        if squashfs is not None:
+            self.readable(squashfs)
         args = f"{volume.node} {volume.name} /tmp/firebreak-image"
         self.shell(REMOTE_HELPER + " check " + args)
         self.shell(REMOTE_HELPER + " write " + args)
@@ -232,6 +304,16 @@ class Recovery:
             "UBI readback mismatch",
         )
         self.shell("rm /tmp/firebreak-image; sync")
+
+    def write_raw(self, partition: str, image: pathlib.Path) -> None:
+        """Write an image to a raw MTD partition and read it back."""
+        self.push(image, REMOTE_RAW)
+        self.shell(f"flash_image {partition} {REMOTE_RAW}; sync")
+        require(
+            self.raw_carries(partition, image),
+            "Raw partition readback mismatch: " + partition,
+        )
+        self.shell(f"rm {REMOTE_RAW}; sync")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -252,7 +334,7 @@ def digest(path: pathlib.Path) -> str:
 
 
 def load_backup(
-    directory: pathlib.Path, serial: str, bundle: str | None = None
+    directory: pathlib.Path, serial: str | None, bundle: str | None = None
 ) -> dict:
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         require(
@@ -263,7 +345,7 @@ def load_backup(
         require(
             report["format"] == 1
             and report["product"] == "cannoli"
-            and report["serial"] == serial,
+            and (serial is None or report["serial"] in {serial, ""}),
             "Backup belongs to a different device",
         )
         require(

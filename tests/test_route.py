@@ -8,6 +8,7 @@ import pytest
 
 from firebreak import identify, route, stock, twrp, unlock
 from firebreak.devices import BISCUIT, DONUT, RADAR, TARGETS, biscuit, radar
+from firebreak.devices import cannoli as declaration
 from firebreak.devices.biscuit import BUILDS
 from firebreak.plugin import Author, ClearBoot0Header
 
@@ -123,6 +124,33 @@ def described(*, value: object) -> object:
             name: described(value=held) for name, held in value.keywords.items()
         }
     return value
+
+
+def dot_5_unstyled(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Give a Dot 5 whose root stage is a no-op.
+
+    Returns:
+        What ran, by the stage that ran: the route fills it in as it goes.
+
+    """
+    ran: dict[str, str] = {}
+    monkeypatch.setattr(
+        name="target",
+        target=route.ARGUMENTS,
+        value=TARGETS[declaration.CANNOLI]["fireos6"],
+    )
+    twrp, booted = route.State.UNLOCKED_TWRP, route.State.UNLOCKED_BOOTED
+    table = route.loader_stages() | {
+        twrp: route.Stage(run=lambda: ran.update(root="ran"), steps=1, then=booted),
+        route.State.NONE: route.Stage(
+            run=lambda: ran.update(loader="ran"), steps=1, then=twrp
+        ),
+        route.State.LOADER: route.Stage(
+            run=lambda: ran.update(loader="ran"), steps=1, then=twrp
+        ),
+    }
+    monkeypatch.setattr(name="stages", target=route, value=lambda: table)
+    return ran
 
 
 def said(*, capsys: pytest.CaptureFixture[str]) -> str:
@@ -303,6 +331,57 @@ def test_a_donut_is_asked_for_its_bootrom_and_for_the_password_first(
     assert "green ring" in route.waiting_line(device=BISCUIT)
 
 
+def test_a_dot_5_rebooted_into_the_rooted_system_is_waited_for(
+    *, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, run: Run
+) -> None:
+    # 2026-12-01: with nothing on USB, and with the RAM loader's fastboot for the
+    # moment before it reboots, the route started the loader stage 20 s into the
+    # first boot of the image it had just written
+    ran = dot_5_unstyled(monkeypatch)
+    run.tick = route.POWER_CYCLE / 4
+    run.states = [
+        route.State.UNLOCKED_TWRP,
+        route.State.LOADER,
+        *[route.State.NONE] * 4,
+        route.State.UNLOCKED_BOOTED,
+        route.State.UNLOCKED_BOOTED,
+    ]
+    route.root()
+    assert ran == {"root": "ran"}
+    out = said(capsys=capsys)
+    assert "is rebooting into the rooted system" in out
+    assert "has shown nothing on USB since boot" in out  # after a minute
+
+
+def test_a_dot_5_that_shows_nothing_for_ten_minutes_stops_with_the_way_back(
+    *, monkeypatch: pytest.MonkeyPatch, run: Run
+) -> None:
+    ran = dot_5_unstyled(monkeypatch)
+    run.states = [route.State.UNLOCKED_TWRP, *[route.State.NONE] * 5]
+    run.tick = route.WAIT / 2
+    with pytest.raises(
+        route.FatalError,
+        match=r"10 minutes\. Run this again: it starts the Echo in its USB loader",
+    ):
+        route.root()
+    assert ran == {"root": "ran"}
+
+
+def test_a_dot_5_whose_image_boots_stock_adb_stops_after_a_minute(
+    *, monkeypatch: pytest.MonkeyPatch, run: Run
+) -> None:
+    dot_5_unstyled(monkeypatch)
+    run.states = [
+        route.State.UNLOCKED_TWRP,
+        *[route.State.STOCK_BOOTED] * 5,
+    ]
+    run.tick = route.MINUTE
+    with pytest.raises(
+        route.FatalError, match="Fire OS started without root adb: the image written"
+    ):
+        route.root()
+
+
 def test_a_dot_at_its_goal_has_its_updater_hidden(
     *, capsys: pytest.CaptureFixture[str], run: Run
 ) -> None:
@@ -368,7 +447,7 @@ def test_a_dot_that_stays_dark_after_boot_root_asks_for_a_power_cycle(
     }
     monkeypatch.setattr(name="stages", target=route, value=lambda: table)
     run.states = [route.State.UNLOCKED_TWRP, *[route.State.NONE] * 6]
-    run.tick = route.POWER_CYCLE
+    run.tick = route.POWER_CYCLE / 4
     with pytest.raises(RanOutError):
         route.root()
     assert "Unplug its power cable, then plug it back in" in said(capsys=capsys)
@@ -641,6 +720,27 @@ def test_a_rooted_donut_counts_its_bootloader_request_as_a_step(
         name="target", target=route.ARGUMENTS, value=TARGETS[DONUT]["fireos6"]
     )
     assert route.stages()[route.State.UNLOCKED_BOOTED].steps == 2
+
+
+def test_a_rooted_dot_5_is_said_to_reach_twrp_through_its_loader(
+    *, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, run: Run
+) -> None:
+    # Nothing reboots it: its TWRP is started by a power cycle while firebreak listens
+    monkeypatch.setattr(
+        name="target",
+        target=route.ARGUMENTS,
+        value=TARGETS[declaration.CANNOLI]["stock"],
+    )
+    table = route.loader_stages() | {
+        route.State.UNLOCKED_BOOTED: route.Stage(run=lambda: None, steps=1, then=None)
+    }
+    monkeypatch.setattr(name="stages", target=route, value=lambda: table)
+    run.states = [route.State.UNLOCKED_BOOTED]
+    with pytest.raises(RanOutError):
+        route.root()
+    out = said(capsys=capsys)
+    assert "Its TWRP is started through the bootloader's USB loader" in out
+    assert "Rebooting it into TWRP." not in out
 
 
 def test_a_rooted_dot_given_factory_reset_reinstalls_from_twrp(

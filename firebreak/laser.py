@@ -80,6 +80,7 @@ PARTITIONS = {
 POWER_ON = 0.25
 REBOOT_SECONDS = 60
 RESCUE_SECONDS = 600
+SERIAL = re.compile(pattern=r"[A-Za-z0-9_-]{4,64}")
 SLOT_MAGIC = 0x42424100
 STOCK_BOOT = "771c93d070a19f33928842779f2dabcc42fa50159f5d0dd7fab7ba17b1a32830"
 STOCK_STREAM = "6bd574cae11bf258f12cd2bf2f463fd55732077daf2e45fae1fcc7a9a3e7f55c"
@@ -90,7 +91,6 @@ WRITABLE = frozenset({"boot_b", "misc", "system_b", "uboot_b"})
 @dataclasses.dataclass(frozen=True)
 class Bundle:
     directory: pathlib.Path
-    serial: str
     checksum: str
     system: list[bytes]
 
@@ -100,12 +100,13 @@ class Bundle:
 
 
 class Transport:
-    def __init__(self, serial: str) -> None:
+    def __init__(self, serial: str | None) -> None:
         require(
-            bool(re.fullmatch(r"[A-Za-z0-9_-]{4,64}", serial)),
+            serial is None or bool(SERIAL.fullmatch(string=serial)),
             "Use the Echo's USB serial",
         )
         self.serial = serial
+        self.target = ["-s", serial] if serial else []
         self.trace = traced if ARGUMENTS.verbose else None
 
     def await_loader(self) -> None:
@@ -122,7 +123,7 @@ class Transport:
     def fastboot(self, *arguments: str, timeout: int = 900) -> str:
         try:
             result = subprocess.run(
-                ["fastboot", "-s", self.serial, *arguments],
+                ["fastboot", *self.target, *arguments],
                 check=True,
                 stderr=subprocess.STDOUT,
                 stdout=subprocess.PIPE,
@@ -157,7 +158,10 @@ class Transport:
             self.variable("product") == "laser",
             "Unexpected RAM loader; stop before writing flash",
         )
-        require(self.variable("serialno") == self.serial, "Fastboot serial differs")
+        serial = self.variable("serialno")
+        require(bool(SERIAL.fullmatch(string=serial)), "RAM loader gave no USB serial")
+        require(self.serial is None or serial == self.serial, "Fastboot serial differs")
+        self.serial = serial
         for name, size in PARTITIONS.items():
             require(
                 self.partition(name) == size, "Unexpected Laser partition size: " + name
@@ -174,10 +178,12 @@ class Transport:
         )
 
     def in_fastboot(self) -> bool:
-        return any(
-            line.split()[:1] == [self.serial]
-            for line in fastboot_devices().splitlines()
-        )
+        words = (line.split()[:1] for line in fastboot_devices().splitlines())
+        if self.serial is None:
+            return any(
+                bool(word) and bool(SERIAL.fullmatch(string=word[0])) for word in words
+            )
+        return any(word == [self.serial] for word in words)
 
     def load(self, data: bytes) -> None:
         say(
@@ -199,7 +205,7 @@ class Transport:
     def reboot(self) -> None:
         with contextlib.suppress(subprocess.SubprocessError, OSError):
             subprocess.run(
-                ["fastboot", "-s", self.serial, "reboot"],
+                ["fastboot", *self.target, "reboot"],
                 check=False,
                 stderr=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -273,7 +279,7 @@ def fastboot_devices() -> str:
         ) from error
 
 
-def load_bundle(directory: pathlib.Path, serial: str) -> Bundle:
+def load_bundle(directory: pathlib.Path) -> Bundle:
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         path = directory / "bundle.json"
         require(not path.is_symlink(), "Bundle manifest must not be a symlink")
@@ -281,9 +287,8 @@ def load_bundle(directory: pathlib.Path, serial: str) -> Bundle:
         require(
             manifest["format"] == 1
             and manifest["product"] == "laser"
-            and manifest["build"] == BUILD
-            and manifest["serial"] == serial,
-            "Bundle is not for this Laser serial and build",
+            and manifest["build"] == BUILD,
+            "Bundle is not for this Laser build",
         )
         require(
             manifest.get("adb") == "keyless",
@@ -327,7 +332,7 @@ def load_bundle(directory: pathlib.Path, serial: str) -> Bundle:
             message="Invalid Laser bundle; rebuild it with laser-os-builder"
             f" (see docs/laser.md): {error}"
         ) from error
-    return Bundle(directory, serial, checksum, parts)
+    return Bundle(directory, checksum, parts)
 
 
 def misc_image(active: str) -> bytes:
@@ -397,9 +402,9 @@ def run(
     check: bool,
     force: bool,
     select_a: bool,
-    serial: str,
+    serial: str | None,
 ) -> None:
-    bundle = load_bundle(bundle_dir, serial)
+    bundle = load_bundle(bundle_dir)
     transport = Transport(serial)
     loader = bundle.image("access").read_bytes()
     transport.load(loader)
@@ -446,19 +451,26 @@ def run(
     say(
         text="It boots the rooted system on slot B; stock slot A stays as it was."
         " If slot B does not come up, `firebreak unlock --device laser"
-        " --select-a` with this bundle and serial selects slot A again."
+        " --select-a` with this bundle selects slot A again."
     )
-    wait_adb(serial, seconds=240)
-    require(shell(serial, "getprop ro.boot.slot_suffix") == "_b", "Slot B did not boot")
+    wait_adb(transport.serial, seconds=240)
     require(
-        shell(serial, "getprop ro.adb.secure") == "0",
+        shell(transport.serial, "getprop ro.boot.slot_suffix") == "_b",
+        "Slot B did not boot",
+    )
+    require(
+        shell(transport.serial, "getprop ro.adb.secure") == "0",
         "ADB authentication is still enabled; rebuild the bundle with a "
         "current OS builder",
     )
-    require(shell(serial, "id -u") == "0", "Slot B did not provide root ADB")
-    require(shell(serial, "getenforce") == "Enforcing", "Expected SELinux enforcing")
+    require(shell(transport.serial, "id -u") == "0", "Slot B did not provide root ADB")
     require(
-        shell(serial, "getprop service.adb.tcp.port") == "-1", "Expected USB-only ADB"
+        shell(transport.serial, "getenforce") == "Enforcing",
+        "Expected SELinux enforcing",
+    )
+    require(
+        shell(transport.serial, "getprop service.adb.tcp.port") == "-1",
+        "Expected USB-only ADB",
     )
     passed(message="Laser rooted on slot B; slot A stays stock")
 
@@ -501,10 +513,10 @@ def sealed(data: bytes, name: str) -> None:
     )
 
 
-def shell(serial: str, command: str, timeout: int = 30) -> str:
+def shell(serial: str | None, command: str, timeout: int = 30) -> str:
     try:
         result = subprocess.run(
-            ["adb", "-s", serial, "shell", command],
+            ["adb", *(["-s", serial] if serial else []), "shell", command],
             check=True,
             stdout=subprocess.PIPE,
             timeout=timeout,
@@ -571,18 +583,18 @@ def traced(line: str) -> None:
     print(f"  {clock()} {line}", flush=True)
 
 
-def wait_adb(serial: str, seconds: int = 240) -> None:
+def wait_adb(serial: str | None, seconds: int = 240) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
             subprocess.run(
-                ["adb", "-s", serial, "get-state"],
+                ["adb", *(["-s", serial] if serial else []), "get-state"],
                 check=True,
                 stderr=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 timeout=10,
             )
-        except (subprocess.SubprocessError, OSError):  # ruff: ignore[try-except-in-loop]
+        except (subprocess.SubprocessError, OSError):
             time.sleep(1)
         else:
             require(

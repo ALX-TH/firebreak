@@ -7,7 +7,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from firebreak import recovery, updates
+from firebreak import cannoli, recovery, updates
 from firebreak.bootrom_step import bootrom_step
 from firebreak.cache import (
     MAGISK,
@@ -26,6 +26,7 @@ from firebreak.devices import (
     FIREOS5_BUILDS,
     FIREOS5_CHAINS,
     KAMAKIRI_UNLOCKS,
+    LOADER_UNLOCKS,
     biscuit,
 )
 from firebreak.emos import stage_emos
@@ -109,6 +110,7 @@ INSTALLED_FROM = {
     }),
     State.UNLOCKED_BOOTED: frozenset({State.UNLOCKED_TWRP}),
 }
+INTO_TWRP = frozenset({State.LOADER, State.NONE, State.STOCK_BOOTED})
 KAMAKIRI_REBOOTS = frozenset({State.UNLOCKED_BOOTED, State.BOOTED})
 POWER_CYCLE = 60
 RESTARTS = 5
@@ -358,6 +360,54 @@ def keeps_restarting() -> str:
     )
 
 
+# The table of an unlock that starts in the bootloader's USB loader: Cannoli's. The
+# loader answers for under a second after power is connected, so the first stage is not
+# waited for: it asks for the power to be cut and connects it again while firebreak
+# listens. The plan then says what is written, and where.
+def loader_stages() -> dict[State, Stage]:
+    device = ARGUMENTS.target.device
+    unlock = LOADER_UNLOCKS[device]
+    ubivol = unlock.files["ubivol"]
+    to_twrp = Stage(
+        needs=(unlock.source, ota_build),
+        passes=INTO_TWRP,
+        run=cannoli.stage_loader,
+        steps=6,
+        then=State.UNLOCKED_TWRP,
+    )
+    table = {
+        State.LOADER: to_twrp,
+        State.NONE: to_twrp,
+        State.STALE_TWRP: Stage(
+            needs=(ota_build, ubivol),
+            run=cannoli.stage_upgrade,
+            steps=13,
+            then=State.UNLOCKED_TWRP,
+        ),
+        State.STOCK_BOOTED: to_twrp,
+    }
+    if ARGUMENTS.target.unlock is None:
+        return table | {
+            State.UNLOCKED_BOOTED: to_twrp,
+            State.UNLOCKED_TWRP: Stage(
+                needs=(ota_build, ubivol),
+                run=cannoli.stage_restore,
+                steps=8,
+                then=State.STOCK_BOOTED,
+            ),
+        }
+    adbd = unlock.files["adbd"]
+    tools = unlock.files["tools"]
+    return table | {
+        State.UNLOCKED_TWRP: Stage(
+            needs=(ota_build, adbd, tools, ubivol),
+            run=cannoli.stage_root,
+            steps=7,
+            then=State.UNLOCKED_BOOTED,
+        )
+    }
+
+
 def locked() -> str:
     if adb_shell(command="getprop ro.adb.secure") == "1":
         return ", locked to this computer's adb key"
@@ -510,6 +560,15 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
         restored = target.unlock is None and bool(done & TWRPS)
         resetting = (ARGUMENTS.factory_reset or upgrading) and not installed
         ahead = AHEAD.get(current)
+        # A Dot 5 just written and rebooted into the rooted system: its adb takes
+        # longer than the reboot does, and nothing on USB, or the RAM loader's fastboot
+        # for the moment before it reboots, is no reason to start its bootloader again
+        # (2026-12-01: the loader stage began 20 s into the first boot).
+        starting = (
+            target.device in LOADER_UNLOCKS
+            and awaiting == State.UNLOCKED_BOOTED
+            and current in {State.NONE, State.BOOTED, State.STOCK_BOOTED, State.LOADER}
+        )
         if (
             DOWNLOADER.ident is None
             and not done
@@ -604,7 +663,13 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                 and not (current == State.STOCK_BOOTED and installed)
             ):
                 PROGRESS.end()
-            if (
+            if starting and current == State.NONE:
+                show(
+                    text=f"The {title()} is rebooting into the rooted system. Its"
+                    " adb takes a minute or two on a first boot, and firebreak waits"
+                    f" for it for up to {WAIT // MINUTE} minutes."
+                )
+            elif (
                 current == State.BOOTED
                 and not PROGRESS.open
                 and target.unlock is not None
@@ -612,7 +677,7 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                 show(
                     text=f"The {title()} is starting Fire OS. Waiting for it to finish."
                 )
-            elif current == State.STOCK_BOOTED and installed:
+            elif current == State.STOCK_BOOTED and (installed or starting):
                 deadline = time.monotonic() + MINUTE
             elif current == State.STOCK_BOOTED and target.unlock is not None:
                 guided = True
@@ -645,10 +710,18 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                 and (current != target.goal or resetting)
                 and not upgrading
             ):
-                say(
-                    text=f"This {title()} runs rooted Fire OS 6 on an unlocked"
-                    " bootloader. Rebooting it into TWRP."
-                )
+                if target.device in LOADER_UNLOCKS:
+                    say(
+                        text=f"This {title()} runs rooted Fire OS 6 on an unlocked"
+                        " bootloader. Its TWRP is started through the bootloader's USB"
+                        " loader: firebreak asks for the Echo's power to be cut and"
+                        " connected again, with the USB cable left plugged in."
+                    )
+                else:
+                    say(
+                        text=f"This {title()} runs rooted Fire OS 6 on an unlocked"
+                        " bootloader. Rebooting it into TWRP."
+                    )
             elif current == State.NONE and not done and not PROGRESS.open and guided:
                 line = waiting_line(device=target.device)
                 if line:
@@ -743,23 +816,38 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
             hide_updater()
             version = adb_shell(command="getprop ro.build.version.name")
             selinux = adb_shell(command="getenforce")
+            updater = (
+                " updates off"
+                if target.device in LOADER_UNLOCKS
+                else f" {UPDATER} hidden"
+            )
             warn(
                 text=f"The {title()} is rooted: {version}, SELinux {selinux},"
-                f" {UPDATER} hidden{locked()}."
+                f"{updater}{locked()}."
             )
             if done:
                 credit_note(target=target)
             cache_note()
             return
+        # A state a run only waits in is left alone, unless a stage in its table has it.
+        waiting = (
+            current
+            in {
+                State.NONE,
+                State.PRELOADER,
+                State.STOCK_BOOTED,
+                State.STARTING,
+            }
+            and current not in table
+        ) or starting
         if (
             current in done
-            or current
-            in {State.NONE, State.PRELOADER, State.STOCK_BOOTED, State.STARTING}
+            or waiting
             or (current == State.BOOTED and target.unlock is not None)
             or stranded
         ):
             waits = {State.NONE} if installed else {State.NONE, State.STOCK_BOOTED}
-            if restored:
+            if restored or starting:
                 waits = set()
             if stranded:
                 waits.add(current)
@@ -799,6 +887,13 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                         " computer: adb uses a key other than the one the unlock"
                         " let in. " + again()
                     )
+                if current == State.STOCK_BOOTED and target.device in LOADER_UNLOCKS:
+                    raise FatalError(
+                        message="Fire OS started without root adb: the image written"
+                        " to slot A did not take, or its adb asks for a key. Run"
+                        " this again: it starts the Echo in its USB loader and"
+                        " puts TWRP back."
+                    )
                 if current == State.STOCK_BOOTED:
                     raise FatalError(
                         message="Fire OS 6 started without root adb for this"
@@ -820,7 +915,13 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
                 raise FatalError(
                     message=f"the {title()} has been"
                     f" {shown(current=current)} for"
-                    f" {WAIT // 60} minutes. " + again()
+                    f" {WAIT // 60} minutes. "
+                    + (
+                        "Run this again: it starts the Echo in its USB loader and"
+                        " puts TWRP back."
+                        if target.device in LOADER_UNLOCKS
+                        else again()
+                    )
                 )
             if current == State.NONE and watch.confirmed():
                 warn(text=NO_FASTBOOT_DRIVER)
@@ -836,7 +937,7 @@ def root() -> None:  # ruff: ignore[complex-structure, too-many-branches, too-ma
             continue
         if not done:
             check_target(target=target)
-            if target.unlock is not None:
+            if target.unlock is not None and target.device not in LOADER_UNLOCKS:
                 adb_key()
         prefetch(needs=needed(start=current, table=table))
         if not done:
@@ -858,6 +959,8 @@ def stage_kamakiri() -> bool:
 
 
 def stages() -> dict[State, Stage]:
+    if ARGUMENTS.target.device in LOADER_UNLOCKS:
+        return loader_stages()
     if ARGUMENTS.target.device in KAMAKIRI_UNLOCKS:
         return kamakiri_stages()
     chain = FIREOS5_CHAINS.get(ARGUMENTS.target.device)
@@ -908,6 +1011,11 @@ def stock_fastboot_ask(*, device: Device) -> str:
 
 def unlock_ask(*, device: Device) -> str:
     lead = f"This {title()} appears to be unmodified. To unlock and root it,"
+    if device in LOADER_UNLOCKS:
+        return (
+            f"{lead} start it in its bootloader's USB loader.\n\n"
+            + device.short_gesture
+        )
     if device not in KAMAKIRI_UNLOCKS:
         return (
             f"{lead} start it in fastboot mode.\n\n"
@@ -921,6 +1029,15 @@ def unlock_ask(*, device: Device) -> str:
 def usb_ask(*, device: Device) -> str:
     lead = f"Waiting for the {title()} on USB. Connect it with a USB cable."
     tail = "\n\nCtrl-C stops the script."
+    if device in LOADER_UNLOCKS:
+        # Nothing shows on USB until this Echo's bootloader answers, so there is no
+        # waiting here: the stage that listens for it starts at once
+        return (
+            f"Connect the {title()}'s soldered cable to this computer first. Nothing"
+            " shows on USB until its bootloader answers, so firebreak goes straight"
+            " to the step that listens for it."
+            "\n\n" + device.short_gesture + tail
+        )
     if device not in KAMAKIRI_UNLOCKS:
         return (
             f"{lead} One that runs Amazon's own software needs fastboot mode.\n\n"
@@ -935,7 +1052,7 @@ def usb_ask(*, device: Device) -> str:
 
 
 def waiting_line(*, device: Device) -> str:
-    if device in KAMAKIRI_UNLOCKS:
+    if device in KAMAKIRI_UNLOCKS or device in LOADER_UNLOCKS:
         return ""
     return (
         f"Waiting for the {title()} in fastboot mode: a green ring on a stock"

@@ -227,6 +227,48 @@ the Dot instead. In the plan, as in `main.py`, `FASTBOOT_PLEASE` lands after
 the preloader, so a bootrom route that stops between the two is past a
 resume and has no fastboot marker. The TWRP route leaves that step out.
 
+## An unlock that starts in a USB loader
+
+cannoli is reached through its bootloader, which answers on USB for under a
+second after power-on: a run cannot find it there and then act, as the
+bootrom waits, so the listener has to be running when the power is
+connected. Its unlock is declared like any other, in
+`firebreak/devices/cannoli.py`: `bl2-cannoli-v1.0.0`, with a plan of
+fourteen steps, a `stock` target and a `fireos6` target. `DeviceConfig`
+names it `loader_unlock`, and `LOADER_UNLOCKS` gather those; a device with
+one has its own stage table (`route.loader_stages`) and its own probe
+(`cannoli.state`), and the loop runs a stage for a state it otherwise only
+waits in, such as nothing on USB, when the device's table has one.
+
+A step only one unlock has lives in that device's module, as the `DeviceStep`
+protocol says. Cannoli's are:
+
+| step | does |
+| --- | --- |
+| `LoadRam` | asks for the Echo's power to be cut, listens for the bootloader, and starts an image in its RAM, where it answers as a fastboot with the unlock's `product` |
+| `Backup` | backs up slot A, slot B and `misc` to this computer, under the data directory |
+| `Upgrade` | brings a unit on firmware before 8349 up to it, after one question about the anti-rollback eFuse, and writes the bootloader only where it differs |
+| `Repack` | builds the rooted system image on this computer, from the stock one, what firebreak downloaded and the layers it was given |
+
+The standard steps say the rest: `FastbootFlash` for slot B, through the
+loader in RAM; `Write` for slot A, through `ubi.Recovery`, which reads every
+volume back; `Reboot` twice. Every file a plan writes still comes from a
+download pinned by SHA-256: the OTA for the stock images, and the unlock's
+`source` and `files` for the recovery, the adb daemon, the UBI helper and
+the policy tool. What firebreak makes itself, the loaders and the recovery
+image, is made from those; so is the rooted system image, which a `Write`
+then hands to recovery with the files to read back through a loop device
+first. A port goes on as a layer (`firebreak/overlay.py`, `--overlay`), the
+one thing a run takes that is not pinned: its manifest is checked as it is
+read, and its mirror scripts run on the computer, so it is the user's to
+trust.
+
+The table asks the questions the route needs: before the first write, about
+the eFuse, and about the bootloader. The state `stale-twrp`, a TWRP on a
+unit whose protected volumes are not 8349's, runs `Upgrade`; after it the
+Echo is an ordinary `unlocked-twrp`. A rooted Echo on its way back to stock
+is started in its loader again, since nothing in Fire OS selects slot B.
+
 ## The steps
 
 | step | writes |

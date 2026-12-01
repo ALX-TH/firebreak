@@ -7,15 +7,44 @@ This project adheres to [Semantic Versioning](https://semver.org).
 ### Added
 
 - `unlock --device cannoli` roots an Echo Dot (5th Generation) on
-  NS6575/8349: it installs headless TWRP into slot B over the preloader's
-  USB route, backs up slot A, writes rooted stock Fire OS with readback
-  verification, and checks the booted system for keyless root adb, SELinux
-  enforcing and no ADB network listener. Volume Up at power-on enters the
-  recovery, and `restore` returns slot A from the backup. The bundle comes
-  from two separate builder repositories; one that still embeds a host adb
-  key is refused before anything is written. `cannoli-upgrade` brings a
-  factory unit on the 2022 launch firmware up to the 8349 volumes first. The
-  guide, `docs/cannoli.md`, also covers Windows hosts.
+  NS6575/8349, with nothing to build. It is a device plugin with a declared
+  plan, `bl2-cannoli-v1.0.0`: firebreak makes the loaders and the recovery
+  image from the pinned 8349 OTA and a published TWRP archive, installs
+  headless TWRP into slot B through the bootloader's USB loader, backs up
+  slot A, slot B and `misc`, makes the rooted system image itself on the
+  computer, writes slot A with readback verification, and selects it. A unit
+  on the 2022 launch firmware is brought to 8349 first, as a state of the
+  plan, after one question about the anti-rollback eFuse, and the bootloader
+  is written only where it differs from 8349's. `stock --device cannoli`
+  puts both slots back from the OTA, TWRP gone and userdata kept. Every image
+  the route takes from the OTA is
+  checked, by size and SHA-256, against the 8349 image it was validated
+  with. The route asks for no USB serial and bakes in no adb key: rooted
+  Fire OS and TWRP take adb from any computer. It is community supported and
+  has not run on an Echo in this shape; `docs/cannoli.md` says what has. The
+  earlier `cannoli-upgrade` command, and the `--bundle`, `--backup`,
+  `--check` and `--ota-parts` options it shared, are gone.
+- The rooted system image for Cannoli is made in firebreak, on the computer:
+  `firebreak/squashfs.py` reads Amazon's stock SquashFS image and writes the
+  rooted one in the layout `mksquashfs` gives, checked against the reference
+  tools on Amazon's image and on one of their own; `zstandard` is a
+  dependency now. The Echo unpacks nothing: its data partition, 179 MiB, is
+  smaller than the tree, so an earlier shape of this route, which had the
+  Echo make the image there, ran on no Dot. The edits are the seven the OS
+  builder made, each put back looking as the stock file did; the SELinux
+  policy is patched by `magiskpolicy` in recovery's memory, the image is
+  read back and compared before it leaves the computer, and recovery mounts
+  it through a loop device for the Echo's own kernel to read every changed
+  file back before a byte goes to flash. The image is padded to 4 KiB, as
+  mksquashfs pads: unpadded, a block device cut its last sector off and the
+  kernel refused it. A command recovery fails is reported with its last line.
+- `unlock --device cannoli --overlay LAYER.zip` bakes a port into the image,
+  as the OS builder baked Echo Dot Assist in: a layer is a ZIP with an
+  `overlay.json` naming files to add, each taking the owner and SELinux
+  label of a node the image holds, init files to import, and policy steps
+  after firebreak's root rules, statements for `magiskpolicy` or a mirror
+  script that runs on the computer. Echo Dot Assist ships one beside its
+  update bundle. Without a layer the image is plain rooted stock.
 - `unlock --device laser` roots an Echo (4th Generation) on NS6575/8349: it
   RAM-loads a sealed loader through the preloader's USB window, rehearses
   the rescue move with nothing written, then writes the rooted system,
@@ -23,7 +52,10 @@ This project adheres to [Semantic Versioning](https://semver.org).
   pieces and selects the slot last. Slot A stays stock. Each loader image
   is checked for a fresh seal, the stock signature and the bytes that ran
   on hardware before USB is touched. `--select-a` selects stock slot A
-  again, the undo and the rescue. The guide is `docs/laser.md`.
+  again, the undo and the rescue. No builder takes a USB serial: one bundle
+  serves every unit, and the installer reads the Echo's serial from its
+  RAM loader and finds the Echo over adb by it afterwards. The guide is
+  `docs/laser.md`.
 
 ### Changed
 

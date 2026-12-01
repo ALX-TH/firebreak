@@ -46,6 +46,36 @@ def inventory() -> dict[str, ubi.Volume]:
     }
 
 
+# A recovery whose loop device is /dev/block/loop3, answering what it was asked.
+def listening(
+    recovery: ubi.Recovery, monkeypatch: pytest.MonkeyPatch
+) -> tuple[list[str], dict[str, bytes]]:
+    calls: list[str] = []
+    held: dict[str, bytes] = {}
+    monkeypatch.setattr(recovery, "push", lambda _path, remote: calls.append(remote))
+    monkeypatch.setattr(
+        recovery,
+        "shell",
+        lambda command: (
+            calls.append(command)
+            or (
+                "/dev/block/loop3"
+                if command == "losetup -fsr /tmp/firebreak-image"
+                else ""
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "command",
+        lambda *arguments: (
+            calls.append(arguments[-1])
+            or held.get(arguments[-1].removeprefix("cat " + ubi.MOUNT + "/"), b"")
+        ),
+    )
+    return calls, held
+
+
 def test_adb_serial_and_command_failure(
     recovery: ubi.Recovery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -67,6 +97,17 @@ def test_adb_serial_and_command_failure(
         recovery.command("get-state")
 
 
+def test_backup_for_another_dot_is_refused_once_the_serial_is_known(
+    saved: pathlib.Path,
+) -> None:
+    with pytest.raises(FatalError, match="different device"):
+        ubi.load_backup(saved, "ANOTHER-DOT", "bundle-hash")
+    assert ubi.load_backup(saved, None, "bundle-hash")["serial"] == SERIAL
+    assert set(ubi.load_backup(saved, SERIAL, "bundle-hash")["volumes"]) == set(
+        ubi.BACKUP_VOLUMES
+    )
+
+
 def test_backup_is_verified_private_and_resumable(
     recovery: ubi.Recovery, saved: pathlib.Path
 ) -> None:
@@ -75,6 +116,36 @@ def test_backup_is_verified_private_and_resumable(
     assert saved.stat().st_mode & 0o777 == 0o700
     assert all(path.stat().st_mode & 0o777 == 0o600 for path in saved.iterdir())
     assert not (saved / "backup.partial").exists()
+
+
+@pytest.mark.parametrize("serial", [None, "G0922K016303070U"])
+def test_backup_records_the_serial_it_was_taught(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, serial: str | None
+) -> None:
+    def read(*_args: object, **kwargs: object) -> types.SimpleNamespace:
+        kwargs["stdout"].write(b"data")
+        return types.SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", read)
+    recovery = ubi.Recovery(None)
+    recovery.serial = serial
+    monkeypatch.setattr(
+        recovery, "remote_digest", lambda _: hashlib.sha256(b"data").hexdigest()
+    )
+    directory = tmp_path / "backup"
+    report = recovery.backup(directory, inventory(), "bundle-hash")
+    assert report["serial"] == (serial or "")
+    written = json.loads((directory / "backup.json").read_text())
+    assert written["serial"] == (serial or "")
+
+
+def test_backup_with_no_serial_suits_any_dot(saved: pathlib.Path) -> None:
+    path = saved / "backup.json"
+    report = json.loads(path.read_text())
+    report["serial"] = ""
+    path.write_text(json.dumps(report))
+    for serial in (None, "ANOTHER-DOT"):
+        assert ubi.load_backup(saved, serial, "bundle-hash")["serial"] == ""
 
 
 @pytest.mark.parametrize(
@@ -143,6 +214,68 @@ def test_partial_backup_is_never_overwritten(
     assert not (directory / "backup.json").exists()
 
 
+def test_raw_partition_is_written_with_twrp_s_tools_and_read_back(
+    recovery: ubi.Recovery, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "brhgptlk_0.img"
+    image.write_bytes(b"\xd0\x0d\xfe\xed" + b"\0" * 12)
+    said: list[str] = []
+    pushed: list[str] = []
+    state = {"flashed": False}
+
+    def shell(command: str) -> str:
+        said.append(command)
+        if command.startswith("flash_image"):
+            state["flashed"] = True
+        if command.startswith("dump_image"):
+            # dump_image pads the rest of the last erase block with zeros
+            held = image.read_bytes() + b"\0" * 48
+            if not state["flashed"]:
+                held = b"the launch bootloader".ljust(64, b"\0")
+            return hashlib.sha256(held[: image.stat().st_size]).hexdigest()
+        return ""
+
+    monkeypatch.setattr(recovery, "shell", shell)
+
+    def push(_path: pathlib.Path, remote: str) -> None:
+        pushed.append(remote)
+
+    monkeypatch.setattr(recovery, "push", push)
+    assert not recovery.raw_carries("brhgptlk_0", image)
+    recovery.write_raw("brhgptlk_0", image)
+    assert pushed == [ubi.REMOTE_RAW]
+    assert said == [
+        (
+            "dump_image brhgptlk_0 /tmp/firebreak-raw; "
+            "head -c 16 /tmp/firebreak-raw | sha256sum"
+        ),
+        "flash_image brhgptlk_0 /tmp/firebreak-raw; sync",
+        (
+            "dump_image brhgptlk_0 /tmp/firebreak-raw; "
+            "head -c 16 /tmp/firebreak-raw | sha256sum"
+        ),
+        "rm /tmp/firebreak-raw; sync",
+    ]
+
+
+def test_raw_partition_that_did_not_take_stops_and_keeps_the_image_for_a_look(
+    recovery: ubi.Recovery, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "brhgptlk_1.img"
+    image.write_bytes(b"\xd0\x0d\xfe\xed" + b"\0" * 12)
+    said: list[str] = []
+
+    def shell(command: str) -> str:
+        said.append(command)
+        return "0" * 64 if command.startswith("dump_image") else ""
+
+    monkeypatch.setattr(recovery, "shell", shell)
+    monkeypatch.setattr(recovery, "push", lambda *_: None)
+    with pytest.raises(FatalError, match="Raw partition readback mismatch: brhgptlk_1"):
+        recovery.write_raw("brhgptlk_1", image)
+    assert said[-1].startswith("dump_image")
+
+
 @pytest.mark.parametrize(
     "wrong", [None, "state", "product", "uid", "cmdline", "version"]
 )
@@ -200,22 +333,67 @@ def test_remote_hash_checks_count_and_update_marker(
         recovery.remote_digest(volume)
 
 
-def test_shell_requires_final_success_marker(
+def test_shell_requires_its_markers_and_passes_stderr_on_failure(
     recovery: ubi.Recovery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ubi.secrets, "token_hex", lambda _: "marker")
-    for output in [b"ok\nFIREBREAK_marker:0\n", b"ok\r\nFIREBREAK_marker:0\r\n"]:
-        monkeypatch.setattr(recovery, "command", lambda *_a, output=output: output)
-        assert recovery.shell("id") == "ok"
-    for output in [
+    asked: list[str] = []
+    waits: list[int] = []
+    reply: list[bytes] = [b""]
+
+    def running(*arguments: object, timeout: int = 0) -> bytes:
+        asked.append(arguments[-1])  # type: ignore[arg-type]
+        waits.append(timeout)
+        return reply[0]
+
+    monkeypatch.setattr(recovery, "command", running)
+    end = b"\nFIREBREAK_marker-end\n"
+    # What the command says on stderr is kept apart from its output.
+    for reply[0], output in [
+        (b"ok\nFIREBREAK_marker:0\n" + end, "ok"),
+        (b"ok\r\nFIREBREAK_marker:0\r\n\nFIREBREAK_marker-end\r\n", "ok"),
+        (b"ok\nFIREBREAK_marker:0\na note on stderr\n" + end, "ok"),
+    ]:
+        assert recovery.shell("id") == output
+    # A caller's timeout is the ADB command's: a long build on the Echo waits.
+    assert recovery.shell("id", timeout=1800) == "ok"
+    assert waits == [180, 180, 180, 1800]
+    assert asked[-1].endswith(
+        "(set -e; id) 2>"
+        + ubi.ERRORS
+        + "; result=$?; printf '\\nFIREBREAK_marker:%s\\n'"
+        ' "$result"; cat '
+        + ubi.ERRORS
+        + "; rm -f "
+        + ubi.ERRORS
+        + "; printf '\\nFIREBREAK_marker-end\\n'"
+    )
+    # An answer cut off anywhere, before the status, after it, or with something
+    # after the end, is no answer.
+    for reply[0] in [
+        b"",
         b"ok",
         b"ok\nFIREBREAK_marker:1\n",
         b"ok\nFIREBREAK_marker:0\ntrailing",
         b"ok\nFIREBREAK_marker:",
+        b"ok\nFIREBREAK_marker:0\n" + end + b"late",
     ]:
-        monkeypatch.setattr(recovery, "command", lambda *_a, output=output: output)
-        with pytest.raises(FatalError, match="truncated"):
+        with pytest.raises(
+            FatalError, match=r"Recovery command failed or its response was truncated"
+        ):
             recovery.shell("id")
+    # What recovery said of a failed command is passed on: stderr's last line, or
+    # the output's when stderr said nothing.  Two failures on a Dot (2026-12-01)
+    # went unexplained without this: toybox's losetup and mount both say it on stderr.
+    reply[0] = b"ok\nFIREBREAK_marker:1\nmount: Invalid argument\n" + end
+    with pytest.raises(FatalError, match=r"truncated: mount: Invalid argument"):
+        recovery.shell("mount")
+    reply[0] = b"partial\nFIREBREAK_marker:1\nfirst line\nsecond line, no newline" + end
+    with pytest.raises(FatalError, match=r"truncated: second line, no newline"):
+        recovery.shell("mount")
+    reply[0] = b"last line of output\nFIREBREAK_marker:2\n\n" + end
+    with pytest.raises(FatalError, match=r"truncated: last line of output"):
+        recovery.shell("mount")
 
 
 def test_ubi_inventory_rejects_ambiguous_and_incomplete_tables(
@@ -239,6 +417,82 @@ def test_ubi_inventory_rejects_ambiguous_and_incomplete_tables(
         monkeypatch.setattr(recovery, "shell", lambda _, bad=bad: bad)
         with pytest.raises(FatalError):
             recovery.volumes()
+
+
+def test_where_recovery_gives_no_loop_device_nothing_is_mounted(
+    recovery: ubi.Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: list[str] = []
+    # nothing named, or named outside /dev: toybox's device may lie under /dev/block
+    for answer in ("", "none", "tmp/block/loop0"):
+
+        def shell(command: str, answer: str = answer) -> str:
+            said.append(command)
+            return answer
+
+        monkeypatch.setattr(recovery, "shell", shell)
+        with pytest.raises(FatalError, match="no loop device"):
+            recovery.readable({"init.rc": b""})
+    assert said == ["losetup -fsr /tmp/firebreak-image"] * 3
+
+
+def test_without_a_serial_adb_addresses_the_one_echo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def run(args: list[str], **_kwargs: object) -> types.SimpleNamespace:
+        calls.append(args)
+        return types.SimpleNamespace(stdout=b"recovery")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert ubi.Recovery(None).command("get-state") == b"recovery"
+    assert calls == [["adb", "get-state"]]
+    for bad in ("", "../bad", "a", "x" * 65):
+        with pytest.raises(FatalError, match="USB serial"):
+            ubi.Recovery(bad)
+
+
+def test_write_has_the_echo_s_kernel_read_the_system_image_before_flash_sees_it(
+    recovery: ubi.Recovery, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "image"
+    image.write_bytes(b"data")
+    calls, held = listening(recovery, monkeypatch)
+    held["init.rc"] = b"import /init.firebreak.rc\n"
+    monkeypatch.setattr(recovery, "volumes", inventory)
+    monkeypatch.setattr(recovery, "remote_digest", lambda *_args: ubi.digest(image))
+    volume = inventory()["system_a"]
+    recovery.write(volume, image, squashfs={"init.rc": b"import /init.firebreak.rc\n"})
+    assert calls[:7] == [
+        "cat /proc/mounts",
+        "/tmp/firebreak-image",
+        "losetup -fsr /tmp/firebreak-image",
+        (
+            "mkdir -p /mnt/firebreak; mount -t squashfs -o ro /dev/block/loop3"
+            " /mnt/firebreak"
+        ),
+        "cat /mnt/firebreak/init.rc",
+        (
+            "umount /mnt/firebreak 2>/dev/null || true;"
+            " losetup -d /dev/block/loop3 || true"
+        ),
+        ubi.REMOTE_HELPER + " check /dev/ubi0_0 system_a /tmp/firebreak-image",
+    ]
+    # A file the kernel reads otherwise is unmounted again, and nothing more is asked.
+    calls.clear()
+    with pytest.raises(FatalError, match=r"kernel reads init\.rc otherwise"):
+        recovery.write(volume, image, squashfs={"init.rc": b"another init.rc\n"})
+    assert calls[-1] == (
+        "umount /mnt/firebreak 2>/dev/null || true; losetup -d /dev/block/loop3 || true"
+    )
+    assert not any("firebreak-ubivol" in call for call in calls)
+    # Without files to read, the image goes straight to the helper.
+    calls.clear()
+    recovery.write(volume, image)
+    assert calls[2:3] == [
+        ubi.REMOTE_HELPER + " check /dev/ubi0_0 system_a /tmp/firebreak-image"
+    ]
 
 
 def test_write_stages_and_verifies_image(

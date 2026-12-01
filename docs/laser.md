@@ -71,7 +71,7 @@ stock U-Boot FIT with its fastboot restriction check patched out and
 re-sealed under the preloader's own key. The loader in RAM then writes
 slot B through its unrestricted fastboot.
 
-1. The bundle is verified before USB is touched: serial, product, build
+1. The bundle is verified before USB is touched: product, build
    and the checksum of every image; each loader's seal (data hash fresh,
    signed stream equal to stock, signature under Amazon's key) and its
    identity as the image that ran on hardware; and that the system image
@@ -79,7 +79,8 @@ slot B through its unrestricted fastboot.
 2. You disconnect the power, press Enter and power the Echo on. The
    listener is already running and uploads the access loader in the
    preloader window. The loader's fastboot is then asked for its serial,
-   its product, the size of every partition and its `max-download-size`.
+   which the installer keeps for the rest of the run, its product, the
+   size of every partition and its `max-download-size`.
 3. The rescue move is practised with nothing written: the loader is sent
    `reboot`, which hangs until the watchdog resets the Echo about 30 s on,
    and the preloader window after that reset is caught and given the
@@ -143,11 +144,11 @@ useful afterwards: a rescue needs them too.
 [laser-os-builder][os-builder] builds everything the route consumes:
 `access.img`, `verity.img`, `boot_b.img` (the pinned stock boot image) and
 the rooted `system_a.img`, with the `bundle.json` manifest this installer
-verifies. Follow its README; the build's system step needs sudo. Use the
-same USB serial for building and installation:
+verifies. Follow its README; the build's system step needs sudo. The build
+takes no USB serial, so one bundle serves every Echo. Once it is built, set
+this variable:
 
 ```sh
-LASER_SERIAL=REPLACE_WITH_USB_SERIAL
 LASER_BUNDLE=/absolute/path/to/laser-os-builder/work/bundle
 ```
 
@@ -162,7 +163,6 @@ the loader in fastboot, which a power-cycle ends.
 ```sh
 uv run firebreak unlock --device laser \
   --bundle "$LASER_BUNDLE" \
-  --serial "$LASER_SERIAL" \
   --check
 ```
 
@@ -173,13 +173,16 @@ write, and ends by waiting for the rooted Echo:
 
 ```sh
 uv run firebreak unlock --device laser \
-  --bundle "$LASER_BUNDLE" \
-  --serial "$LASER_SERIAL"
+  --bundle "$LASER_BUNDLE"
 ```
 
 It asks you to power-cycle the Echo once the slot is written, then checks
 what booted: slot B, keyless root USB adb, SELinux enforcing, and the adb
 network listener off.
+
+The installer needs no USB serial: it reads the Echo's from the loader it
+starts in RAM and uses it to find the Echo over adb afterwards. `--serial`
+only names the Echo beforehand, for when other devices are on USB.
 
 If a write fails, the run stops there and writes nothing after it. Slot A
 is untouched throughout, so the Echo still boots as long as `misc` was not
@@ -195,7 +198,6 @@ the next one, for up to ten minutes.
 ```sh
 uv run firebreak unlock --device laser \
   --bundle "$LASER_BUNDLE" \
-  --serial "$LASER_SERIAL" \
   --select-a
 ```
 

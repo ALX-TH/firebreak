@@ -62,6 +62,11 @@ KAMAKIRI_UNLOCKS: dict[Device, Unlock] = {
 LK_VALUES: dict[Device, frozenset[str]] = {
     config.device: config.lk_values for config in SUPPORTED
 }
+LOADER_UNLOCKS: dict[Device, Unlock] = {
+    config.device: config.loader_unlock
+    for config in SUPPORTED
+    if config.loader_unlock is not None
+}
 TARGETS: dict[Device, dict[str, Target]] = {
     config.device: {target.name: target for target in config.targets}
     for config in SUPPORTED

@@ -18,6 +18,7 @@ from firebreak.devices.registry import (
     KAMAKIRI_UNLOCKS,
     LITTLE_KERNEL_DESCRIPTION,
     LK_VALUES,
+    LOADER_UNLOCKS,
     TARGETS,
 )
 
@@ -38,6 +39,7 @@ __all__ = [
     "KAMAKIRI_UNLOCKS",
     "LITTLE_KERNEL_DESCRIPTION",
     "LK_VALUES",
+    "LOADER_UNLOCKS",
     "RADAR",
     "TARGETS",
 ]

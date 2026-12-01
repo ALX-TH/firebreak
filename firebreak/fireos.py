@@ -33,7 +33,7 @@ from firebreak.cache import (
     system_sliced,
     write_slices,
 )
-from firebreak.devices import BUILDS, BY_NAME, biscuit
+from firebreak.devices import BUILDS, BY_NAME, LOADER_UNLOCKS, biscuit
 from firebreak.host import (
     DOT_TEMPORARY_DIRECTORY,
     PUSH_TRIES,
@@ -470,6 +470,9 @@ def from_fireos5_twrp(*, install: Callable[[], object]) -> object:
 
 
 def hide_updater() -> None:
+    if ARGUMENTS.target.device in LOADER_UNLOCKS:
+        return  # the rooted stock this unlock installs starts no updater service
+
     def hidden() -> bool:
         output = adb_shell(command=f"su -c 'dumpsys package {UPDATER}'", timeout=60)
         return any(

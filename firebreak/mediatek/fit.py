@@ -38,6 +38,7 @@ class Fit:
         self.block = data[self.so : self.so + self.sz]
         self.strings = data[self.st : self.st + self.ss]
         self.events: list[tuple[int, int, int, str, str | None]] = []
+        self.nodes: dict[str, tuple[int, int]] = {}
         self.props: dict[tuple[str, str], tuple[int, int, int, int]] = {}
         self._parse()
 
@@ -57,13 +58,14 @@ class Fit:
                 at = (end + 4) & ~3
                 names.append(name)
                 path = "/" + "/".join(names[1:])
-                stack.append(path)
+                stack.append((path, start))
                 self.events.append((tag, start, at, path, None))
             elif tag == END_NODE:
                 if not stack:
                     msg = "malformed FIT structure"
                     raise ValueError(msg)
-                path = stack.pop()
+                path, began = stack.pop()
+                self.nodes[path] = (began, at)
                 names.pop()
                 self.events.append((tag, start, at, path, None))
             elif tag == PROP:
@@ -79,10 +81,16 @@ class Fit:
                 name = self.strings[nameoff:end].decode()
                 value_start = at
                 at = (at + size + 3) & ~3
-                self.props[stack[-1], name] = (start, at, value_start, size)
-                self.events.append((tag, start, at, stack[-1], name))
+                self.props[stack[-1][0], name] = (start, at, value_start, size)
+                self.events.append((tag, start, at, stack[-1][0], name))
             elif tag in {NOP, END}:
-                self.events.append((tag, start, at, stack[-1] if stack else "", None))
+                self.events.append((
+                    tag,
+                    start,
+                    at,
+                    stack[-1][0] if stack else "",
+                    None,
+                ))
                 if tag == END:
                     break
             else:
@@ -95,6 +103,14 @@ class Fit:
     def prop(self, path: str, name: str) -> bytes:
         _, _, start, size = self.props[path, name]
         return self.block[start : start + size]
+
+    def prop_replace(
+        self, path: str, name: str, value: bytes
+    ) -> tuple[bytes, tuple[int, int]]:
+        start, end, _, _ = self.props[path, name]
+        nameoff = be32(self.block, start + 8)
+        raw = struct.pack(">III", PROP, len(value), nameoff) + value
+        return raw + b"\0" * (-len(raw) % 4), (start, end)
 
     def signed_stream(  # ruff: ignore[complex-structure, too-many-branches]
         self, sig_path: str
@@ -170,7 +186,9 @@ def verifies(fit: Fit, key: tuple[int, int]) -> bool:
         return False
     hashed = encoded[-33:-1]
     masked = encoded[:-33]
-    db = bytearray(a ^ b for a, b in zip(masked, mgf1(hashed, len(masked))))
+    db = bytearray(
+        a ^ b for a, b in zip(masked, mgf1(hashed, len(masked)), strict=True)
+    )
     db[0] &= 0x7F
     try:
         delimiter = db.index(1)

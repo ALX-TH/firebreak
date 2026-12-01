@@ -3792,10 +3792,25 @@ turns into a message naming `brew install libusb`.
 
 ### Cannoli
 
-Cannoli stores firmware in NAND UBI volumes. Its explicit
-`unlock --device cannoli` and `restore --device cannoli` routes bypass the
-GPT/eMMC plans. [The Cannoli guide](cannoli.md) gives the build and install
-commands.
+Cannoli stores firmware in NAND UBI volumes. It is a device plugin like the
+others, `unlock --device cannoli` and `stock --device cannoli`, with a
+declared plan whose steps write UBI volumes rather than GPT partitions.
+[The Cannoli guide](cannoli.md) gives the commands; [the plugins
+doc](plugins.md#an-unlock-that-starts-in-a-usb-loader) the shape.
+
+Nothing for it is built by the user. firebreak downloads the pinned 8349
+OTA and four files from the recovery tree's releases, makes the five loaders
+and the recovery image itself (`firebreak/cannoli_build.py`: the loader
+patches are checked
+preimages of the stock U-Boot payload, and the recovery is the stock kernel
+with the published TWRP ramdisk), and makes the rooted system image on the
+computer (`firebreak/cannoli_repack.py`): it reads Amazon's stock SquashFS
+image whole, owners, modes and SELinux labels with it, rewrites the files
+that root it, and writes the image again as `mksquashfs` lays one out.
+The edited files equal what the PC builder made, byte for byte. The Echo
+unpacks nothing: its data partition is too small for the tree, 253 MB
+unpacked, so the repack that had TWRP make the image on that partition ran
+on no Dot.
 
 BL2 appears briefly as USB `0e8d:2000` at power-on. The listener must run
 before power is applied. It sends the modified U-Boot FIT with D7, checks
@@ -3821,22 +3836,74 @@ The [TWRP builder][twrp_device_amazon_cannoli] patches add headless graphics and
 USB ADB through configfs/FunctionFS.
 
 The persistent A loader combines direct SquashFS root mounting with the
-Volume Up recovery hook. The hook's assembly is in
-[the OS builder][cannoli-os-builder] at `cannoli_os/uboot_buttons.S`.
+Volume Up recovery hook. The hook's assembly is
+`firebreak/assets/cannoli/uboot_buttons.S`, beside the patch tables, which
+are checked preimages of what it assembles to.
 Its device tree enables I2C4 and adds the SDA4/SCL4 pin group with pull-ups.
 The patch table preserves the original
 988520-byte payload and 12807-byte embedded DTB allocation. Compacting that
 DTB caused boot loops; outer FIT padding alone did not repair them.
 The source tables verify each preimage and the complete patched payload.
 
-The system builder replaces adbd, removes root verity from fstab, patches
-SELinux for the root domain, and enables USB ADB. It preserves existing
-owners, modes, and SELinux xattrs. It forces the stock FOS-flags ADB-enable
-branch and neutralizes its four ADB-disable calls. Without these edits, the
-stock script can reset the persistent USB configuration to `none` during
-boot. ADB on rooted slot A asks for no host key — an OS builder before
-`74903ad` baked the build host's public key in instead — and OTA blocking
-follows the existing Fire OS 6 route.
+The rooted system replaces adbd with one firebreak's own build of AOSP's,
+removes root verity from fstab, patches SELinux for the root domain, and
+enables USB ADB; these are the seven files `cannoli_repack.edited` rewrites,
+each put back where the stock one was, looking as it did, which is how the
+existing owners, modes and SELinux xattrs are kept. It forces the stock
+FOS-flags ADB-enable branch and neutralizes its
+four ADB-disable calls. Without these edits, the stock script can reset the
+persistent USB configuration to `none` during boot. ADB on rooted slot A
+asks for no host key, and OTA blocking follows the existing Fire OS 6 route.
+
+The daemon is AOSP `android-7.1.1_r58`'s `system/core/adb`, built by the
+recovery tree without its remount and verity services: those are what
+link Android 7.1's `external/fec`, the LGPL Reed-Solomon library, and the
+daemon Google's emulator image carries is the same code in all but 32 bytes.
+
+`firebreak/squashfs.py` reads and writes SquashFS 4.0 without a tool: the
+same on-disk layout `mksquashfs` gives, checked against the reference tools
+on Amazon's image and on one they made, with files under a block packed into
+fragments, files of their own in blocks of their own, and zstd at the level
+the PC builder used, through the `zstandard` package. Directories are
+written last, uncompressed, so that the places of their entries can be
+counted rather than found in two passes. The image is read back and
+compared with its tree before it leaves the computer, and has to fit the
+volume it is written to. It is padded to 4 KiB, as mksquashfs pads: a block
+device holds whole 512-byte sectors only, and the kernel mounts nothing whose
+last byte the device cuts off. Found on a Dot (2026-12-01): `unsquashfs`
+reads files, not block devices, and had accepted the unpadded image.
+
+The one file firebreak does not make itself is the SELinux policy: it is
+`magiskpolicy`'s to patch, a binary of Android's, so recovery runs it on
+files in its own memory. The stock policy goes there with the root rules,
+then each step's statements in turn, and the patched policy is handed back;
+a rule the tool silently dropped, which it reports and exits 0 on, stops
+the run. Before the image is written, recovery attaches it to a loop
+device, mounts it as SquashFS, and the Echo's own kernel reads the files
+firebreak and the layers put there, each compared with what was written
+here: the Dot parses the image before a byte of it goes to flash. The stock
+kernel, which the recovery boots, has what that takes built in, by its own
+configuration: loop devices, eight of them from the start, and SquashFS
+with zstd and xattrs; recovery's `losetup` and `mount` are toybox's. The
+mount is taken down again whatever happens, and a command recovery fails is
+reported with its last line, on stderr or stdout. This recovery's toybox
+0.7.6 gives a loop device only to `losetup -fs`, with the file in the same
+call; its `-f` alone fails on every free device.
+
+The image this makes is Amazon's own system with root and nothing else. A
+port for the Echo goes on as a layer, `unlock --overlay LAYER.zip`
+(`firebreak/overlay.py`): a ZIP whose `overlay.json` names files to add,
+each with its place and mode and a node of the image to take its owner and
+SELinux label from; init files to import after firebreak's own; and policy
+steps after the root rules, either statements for `magiskpolicy` or a
+mirror script, which is handed the policy's rules as the tool prints them
+and writes statements to apply. A mirror script runs on the computer
+firebreak runs on, as the PC builder ran Echo Dot Assist's. The manifest is
+checked as it is read: paths relative and inside the image, modes, members
+present, at most so many of each, and the layers are read when the command
+is parsed, so one that cannot be read stops the run before the Echo is
+touched. Echo Dot Assist ships one with its update bundle; without a layer
+nothing of any port is in the image.
 
 Before writing A, the host checks recovery identity, the 8349 TEE/SCP/MCUPM
 images, B image hashes, volume sizes, and mounts, and the final check
@@ -3848,14 +3915,37 @@ pipefail, because staging a full-size copy in recovery's tmpfs, beside the
 pushed image, OOMed TWRP when the 125 MB system_a was verified. Backups
 contain all three A volumes, the installed
 B recovery volumes, and misc, with per-file sizes and SHA-256 hashes. The
-manifest is committed only after all host copies match the device. A resume
-requires the same serial and bundle and reuses the completed backup.
+manifest is committed only after all host copies match the device, and a
+later run of the same Echo reuses it. It lives under the user's data
+directory, named for the Echo, since no option asks where. No image takes a
+serial: only the recovery's USB gadget ever carried one, and it reports
+`ro.serialno`. The serial is what the RAM loader's fastboot reports, learned
+at the first power-on; where TWRP answers adb by another, firebreak takes
+the one recovery that answers.
 
-`cannoli-upgrade`, for a factory unit on the 2022 launch firmware, writes
-the stock volumes in an order that keeps the unit recoverable as long as it
-can: slot A first — the install rewrites those from the bundle anyway —
-then the co-processor volumes, and the TEE pair last, because the first
-8349 TEE boot burns the anti-rollback eFuse.
+The upgrade, the plan's `Upgrade` step, is for a factory unit on the 2022
+launch firmware. The probe reads the protected volumes from TWRP and gives
+the unit the state `stale-twrp` until they are 8349's, so the upgrade runs
+on its own, after one question about the eFuse, and the install goes on from
+`unlocked-twrp`. It writes the stock volumes in an order that keeps the unit
+recoverable as long as it can: slot A first, since the install rewrites
+those anyway, then the co-processor volumes, and the TEE pair last, because
+the first 8349 TEE boot burns the anti-rollback eFuse.
+
+Then the bootloader's four `brhgptlk` partitions, and only those that differ
+from 8349's: a launch unit's bootloader does not start the 8349 SCP, which
+leaves the light ring dark. They are raw MTD partitions rather than UBI
+volumes, so recovery's own `flash_image` writes them and `dump_image` reads
+them back, compared over the image's length, since the dump pads its last
+erase block with zeros. A unit someone upgraded by hand gets them during the
+install instead, after a question of its own, since nothing in that is
+one-way.
+
+The OTA is Amazon's own download, pinned by SHA-256 and cached as every
+other route caches it; its partition images are read out of the payload by
+firebreak's own reader and checked against the manifest, then against the
+pins, before anything is written. A unit that already carries 8349 is asked
+nothing and written nothing.
 
 The UBI writer resolves volume names through sysfs, rejects mounted targets,
 and uses the character-device `UBI_IOCVOLUP` operation. Removing a busy
@@ -3867,8 +3957,11 @@ select A. The bootstrap replaces B before a host backup is possible; it
 cannot offer a complete return to the original factory state.
 
 TeamWin, OmniROM, AOSP, and [minimal-manifest-twrp][cannoli-manifest] provide
-recovery sources and build infrastructure. Google provides the NDK and
-emulator adbd; topjohnwu's Magisk provides `magiskpolicy`. The existing
+recovery sources and build infrastructure. Google provides the NDK;
+topjohnwu's Magisk provides `magiskpolicy`, the one program the tools
+archive holds, and AOSP's adb the daemon. `firebreak/squashfs.py` follows
+squashfs-tools' output format and was checked against their tools, and
+compresses with zstd. The existing
 Firebreak and R0rt1z2 unlocks informed
 the recovery-then-root approach. Bjoern Kerler's mtkclient and 981213's
 mtk_uartboot supplied MediaTek protocol references. This route does not
@@ -3880,7 +3973,6 @@ Upstream source licenses and notices remain with their respective projects.
 [cannoli-regions]: https://android.googlesource.com/platform/external/u-boot/+/f7aa2094d4b1f8121384a030e95177327d873339/lib/libfdt/fdt_wip.c
 [cannoli-manifest]: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni
 
-[cannoli-os-builder]: https://github.com/Gamer92000/cannoli-os-builder
 [twrp_device_amazon_cannoli]: https://github.com/Gamer92000/twrp_device_amazon_cannoli
 
 ### Laser
@@ -3935,10 +4027,16 @@ powered on too early; both stop the run before anything is sent.
 
 **Recognising the loader.** `fastboot devices` lists the access loader in RAM
 under its serial with the name of its USB interface, `Android Fastboot`, where a
-stock fastboot is listed as `fastboot`. The route looks for the serial, never
+stock fastboot is listed as `fastboot`. The route looks for a serial, never
 for the second word: its first run on hardware (2026-11-26, `--check`) waited
 twenty seconds for a line ending in `fastboot` and reported the loader missing
-while it sat in fastboot.
+while it sat in fastboot. No serial is asked of the user. Until the loader has
+given its own in `identify` any well-formed serial counts, and from then on
+only that one, so a second Echo is never taken for the first. It is also what
+names the Echo to adb once it has booted, which the run on hardware showed:
+the one serial given on the command line served the loader's check and adb
+after the boot. The bundle takes none either, since no Laser image ever
+carried one.
 
 **Pieces, not one image.** The loader takes at most `0x1e00000` bytes per
 download and starts every download at the start of the partition. Its

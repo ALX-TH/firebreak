@@ -6,10 +6,13 @@ is named by the hardware code its bootrom reports rather than by a bootloader;
 the whole route has run on a donut, three times, including with
 `--factory-reset`. crown declares
 an unlock and no target, so no route reaches it, and that unlock has never run.
-cannoli and laser have routes of their own, `unlock --device cannoli` and
-`unlock --device laser`, which the [cannoli](cannoli.md) and [laser](laser.md)
-guides cover. The other thirty-three devices here declare nothing at all, and
-are here because their OTAs are read the same way: crumpet, doebrite, pascal,
+cannoli declares an unlock, `bl2-cannoli-v1.0.0`, that starts in its
+bootloader's USB loader, with a `stock` target and a `fireos6` target; the
+[cannoli guide](cannoli.md) covers both, and none of it has run on an Echo
+yet. laser has a route of its own, `unlock --device laser`, which the
+[laser guide](laser.md) covers. The other thirty-three devices here declare
+nothing at all, and are here because their OTAs are read the same way:
+crumpet, doebrite, pascal,
 sonar, lidar, brownie, ganache, cheesecake, churro, checkers,
 croissant, cupcake, octave, pablo, sapphire, kyanite, cronos, rook, bishop,
 knight, athena, theia, cypress, hoya, rhodes, sycamore, and the seven
@@ -1071,8 +1074,9 @@ The Echo Dot (5th Generation) of 2022, model `AEOCA`. Read on 2026-11-23, and on
 Fire OS 5. No kit here unlocks it; `unlock --device cannoli` does, on 8349.
 
 Its firmware lives in NAND UBI volumes, so it takes none of this repository's
-eMMC routes: two separate builder repositories produce its recovery and
-bundle, and `unlock --device cannoli` installs them. [cannoli.md](cannoli.md)
+eMMC routes: its recovery tree publishes a recovery, an adb daemon, a policy
+tool and a UBI helper, each pinned, and `unlock --device cannoli` makes the
+loaders and the rooted system image itself from Amazon's OTA. [cannoli.md](cannoli.md)
 is its guide, and the 2022 launch firmware a factory unit may carry has its
 own section there.
 

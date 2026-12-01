@@ -62,7 +62,14 @@ class DeviceConfig:
     fireos5_chain: FireOs5Chain | None = None
     kamakiri_unlock: Unlock | None = None
     lk_values: frozenset[str] = frozenset()
+    loader_unlock: Unlock | None = None
     targets: tuple[Target, ...] = ()
+
+
+class DeviceStep(Protocol):
+    """A step one unlock has: declared in its device's module and run by its code."""
+
+    label: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -205,6 +212,7 @@ class ZeroRpmb:
 
 type Step = (
     ClearBoot0Header
+    | DeviceStep
     | FastbootFlash
     | ForceFastboot
     | PayloadCommand

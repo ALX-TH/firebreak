@@ -10,7 +10,7 @@ import time
 import xml.parsers.expat
 from typing import TYPE_CHECKING
 
-from firebreak.devices import DEFAULTS, DEVICES, TARGETS
+from firebreak.devices import DEFAULTS, DEVICES, LOADER_UNLOCKS, TARGETS
 from firebreak.host import (
     USER_SERIAL,
     adb_shell,
@@ -317,7 +317,9 @@ def recovery_device() -> str | None:
 
 def short_gesture(*, device: Device | None) -> str:
     if device is None:
-        names = ", ".join(sorted(each.name for each in TARGETS))
+        names = ", ".join(
+            sorted(each.name for each in TARGETS if each not in LOADER_UNLOCKS)
+        )
         return (
             "firebreak cannot say where to short it without --device:"
             f" {names}. It waits for a bootrom either way, and writes nothing"

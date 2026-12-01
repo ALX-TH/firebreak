@@ -18,7 +18,7 @@ import sys
 import textwrap
 from typing import TYPE_CHECKING
 
-from firebreak import __version__, cannoli, laser
+from firebreak import __version__, laser, overlay
 from firebreak.backup import backup
 from firebreak.cache import make_cache
 from firebreak.devices import (
@@ -26,10 +26,10 @@ from firebreak.devices import (
     DEFAULT_BUILDS,
     DEFAULTS,
     FIREOS5_BUILDS,
+    LOADER_UNLOCKS,
     TARGETS,
     biscuit,
 )
-from firebreak.devices.cannoli import CANNOLI
 from firebreak.devices.laser import LASER
 from firebreak.emos import child_emos
 from firebreak.entry import (
@@ -48,7 +48,7 @@ from firebreak.entry import (
 )
 from firebreak.host import check_adb, check_python, check_root, check_user
 from firebreak.identify import choices, choose_target
-from firebreak.plugin import FireOs6
+from firebreak.plugin import FireOs6, Target
 from firebreak.restore import restore
 from firebreak.route import root
 from firebreak.support import report, write_test
@@ -76,6 +76,7 @@ if TYPE_CHECKING:
 
 BACKUP = "backup"
 BUILDS_COMMAND = "builds"
+COMMUNITY = "community supported"
 CREDITS = """firebreak automates work that other people did first.
 
 xyz wrote amonet, a MediaTek bootrom exploit. firebreak's bootrom and payload
@@ -98,6 +99,10 @@ Rortiz2 takes support for that work.
   https://ko-fi.com/r0rt1z2
   https://github.com/sponsors/R0rt1z2
 AntiEngineer helped find the pins and bring up UART on a Dot.
+Gamer92000's recovery tree builds Cannoli's recovery, its adb daemon, the
+UBI helper and the tool that patches its SELinux policy, from AOSP, TWRP and
+Magisk.
+  https://github.com/Gamer92000/twrp_device_amazon_cannoli
 topjohnwu wrote Magisk, which roots Fire OS 5.
   https://github.com/topjohnwu/Magisk
 Andy Goetz described how to short the eMMC bus at the passives beside R60.
@@ -106,57 +111,49 @@ mtkclient, by bkerler, agrees with two of firebreak's bootrom addresses.
   https://github.com/bkerler/mtkclient
 ftvdb keeps an archive of Fire OS builds.
   https://ftvdb.com/"""
-DEVICES = {device.name: device for device in (*TARGETS, CANNOLI, LASER)}
+DEVICES = {device.name: device for device in (*TARGETS, LASER)}
 FACTORY_RESETS = {
     name
     for targets in TARGETS.values()
     for name, target in targets.items()
     if isinstance(target.installs, FireOs6) and target.unlock
 }
+NOT_TESTED = (
+    "kept by its author, not by firebreak's maintainer, who has not tested it."
+    " It needs a soldered USB connection, and its rooted Fire OS and its TWRP"
+    " take adb from any computer, with no key. See docs/cannoli.md."
+)
 NO_WAIT = "--no-wait"
 NS_VERSION = re.compile(pattern=r"-NS(\d{4})(\d*)_")
 REPORT = "report"
 RESTORE = "restore"
 SURVEY = "survey"
 UNLOCK = "unlock"
-UPGRADE = "cannoli-upgrade"
 WRITE_TEST = "write-test"
 
 
-def add_cannoli_options(parser: argparse.ArgumentParser, name: str) -> None:
-    if name in {UNLOCK, RESTORE, UPGRADE}:
-        parser.add_argument(
-            "--bundle",
-            help="image bundle (with --device cannoli or laser)",
-            type=pathlib.Path,
-        )
-        parser.add_argument(
-            "--serial", help="USB serial (with --device cannoli or laser)"
-        )
-        parser.add_argument(
-            "--check",
-            action="store_true",
-            help="read-only checks (with --device cannoli or laser)",
-        )
-        if name == UPGRADE:
-            parser.add_argument(
-                "--ota-parts",
-                help="unpacked 8349 OTA parts directory (payload_dump.py)",
-                type=pathlib.Path,
-            )
-        if name == UNLOCK:
-            parser.add_argument(
-                "--backup",
-                help="new Cannoli host backup directory",
-                type=pathlib.Path,
-            )
-            parser.add_argument(
-                "--select-a",
-                action="store_true",
-                help="Laser: write the boot-control block that selects stock slot A"
-                " again, the undo of an install and the way back when slot B does"
-                " not boot",
-            )
+def add_laser_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--bundle",
+        help="image bundle (with --device laser)",
+        type=pathlib.Path,
+    )
+    parser.add_argument(
+        "--serial",
+        help="USB serial, to name the Echo when other devices are on USB (Laser)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="read-only checks (Laser)",
+    )
+    parser.add_argument(
+        "--select-a",
+        action="store_true",
+        help="Laser: write the boot-control block that selects stock slot A"
+        " again, the undo of an install and the way back when slot B does"
+        " not boot",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -201,14 +198,6 @@ def build_parser() -> argparse.ArgumentParser:
         " erases it, so that one is asked about.",
         UNLOCK: "unlock the Echo and root it, to TARGET or to the newest Fire OS"
         " firebreak supports when TARGET is left out.",
-        UPGRADE: "bring a factory Echo Dot (5th Generation) that still runs the"
-        " 2022 launch firmware up to the 8349 volumes the Cannoli unlock"
-        " requires. It checks each OTA part — the TEE, SCP, MCUPM and boot"
-        " parts against the pins the install checks, the system and U-Boot"
-        " parts for size and format — writes the nine stock volumes with"
-        " readback verification, and asks first: the first 8349 TEE boot burns"
-        " the anti-rollback eFuse, which is one-way. It needs the Cannoli"
-        " bundle, its USB serial and the unpacked 8349 OTA parts.",
         WRITE_TEST: f"write a known pattern over the Echo's {EMMC_TARGET}"
         " partition and read it back, which tells a failing eMMC from a failing"
         " USB cable because nothing crosses USB. It leaves a fresh empty"
@@ -245,7 +234,6 @@ def build_parser() -> argparse.ArgumentParser:
         SURVEY: ["--no-update-check", "--verbose"],
         TWRP: navigating,
         UNLOCK: [*rooting, "--device", "--force"],
-        UPGRADE: ["--device", "--force", "--no-update-check", "--verbose"],
         WRITE_TEST: ["--no-update-check", "--verbose"],
     }
     described = dict(about)
@@ -327,7 +315,18 @@ other commands:
                 for each in sorted({*uses[name], "--device"})
             ],
         )
-        add_cannoli_options(made, name)
+        if name == UNLOCK:
+            add_laser_options(made)
+            made.add_argument(
+                "--overlay",
+                action="append",
+                default=[],
+                help="a layer to bake into the rooted system image, as a port ships"
+                " beside its update bundle (with --device cannoli); may be given"
+                " more than once",
+                metavar="LAYER",
+                type=pathlib.Path,
+            )
         if name == STOCK:
             made.add_argument(
                 "build",
@@ -383,57 +382,6 @@ def builds_list() -> str:
     return "\n".join(lines)
 
 
-def cannoli_options(
-    parser: argparse.ArgumentParser, options: argparse.Namespace
-) -> bool:
-    if options.select_a and options.device != "laser":
-        parser.error("--select-a needs --device laser")
-    if options.device == "cannoli":
-        if options.command not in {UNLOCK, RESTORE, UPGRADE}:
-            parser.error(
-                "Cannoli supports unlock, restore and cannoli-upgrade only;"
-                " see docs/cannoli.md"
-            )
-        if not options.bundle or not options.serial:
-            parser.error("Cannoli requires --bundle and --serial")
-        if options.target or options.factory_reset:
-            parser.error("Cannoli takes no TARGET or --factory-reset")
-        if options.command == UNLOCK and not options.backup and not options.check:
-            parser.error("Cannoli unlock requires --backup")
-        if options.command == UPGRADE and not options.ota_parts:
-            parser.error("cannoli-upgrade requires --ota-parts")
-        return True
-    if any(
-        getattr(options, name, None)
-        for name in ("bundle", "check", "ota_parts", "serial", "backup")
-    ):
-        parser.error("Bundle options require --device cannoli or laser")
-    return False
-
-
-def cannoli_run(options: argparse.Namespace) -> None:
-    if options.command == UPGRADE:
-        cannoli.upgrade_prerequisites(
-            check=options.check,
-            directory=options.bundle,
-            force=options.force,
-            ota=options.ota_parts,
-            serial=options.serial,
-        )
-    else:
-        cannoli.run(
-            backup=pathlib.Path(options.directory)
-            if options.command == RESTORE
-            else options.backup,
-            check=options.check,
-            directory=options.bundle,
-            end_in_fireos=options.end_in_fireos,
-            force=options.force,
-            restore=options.command == RESTORE,
-            serial=options.serial,
-        )
-
-
 def check_for_update() -> None:
     with contextlib.suppress(Exception):
         import update_checker  # ruff: ignore[import-outside-top-level]
@@ -453,13 +401,25 @@ def child_main(*, arguments: list[str], name: str) -> int:
     return {"emos": child_emos}[name](action=arguments[0], want=arguments[1])
 
 
+# The target of a run. A route reached through the bootloader's USB loader is named by
+# --device and needs no Echo on USB to say which it is: a stock Dot shows nothing there,
+# and firebreak has to be running before that bootloader can answer at all.
+def chosen(*, device: str | None, name: str | None) -> Target:
+    named = DEVICES.get(device)
+    if named in LOADER_UNLOCKS:
+        return choose_target(device=named, name=name)
+    return choose_target(
+        device=chosen_device(name=name), name=name, reader=bootrom_device
+    )
+
+
 def chosen_device(*, name: str | None) -> Device | None:
     if len(choices(device=None, name=name)) <= 1:
         return None
     return bootrom_device()
 
 
-def cli() -> None:  # ruff: ignore[complex-structure]
+def cli() -> None:
     options = parsed()
     if options.command == BUILDS_COMMAND:
         print(builds_list())
@@ -486,9 +446,6 @@ def cli() -> None:  # ruff: ignore[complex-structure]
     SESSION.no_wait = options.force
     SESSION.short = options.command == SHORT
     SESSION.device = DEVICES.get(options.device)
-    if options.device == "cannoli":
-        cannoli_run(options)
-        return
     if options.device == "laser":
         laser_run(options)
         return
@@ -511,10 +468,9 @@ def cli() -> None:  # ruff: ignore[complex-structure]
         command()
         return
     name = options.target if options.command == UNLOCK else options.command
-    ARGUMENTS.target = choose_target(
-        device=chosen_device(name=name), name=name, reader=bootrom_device
-    )
+    ARGUMENTS.target = chosen(device=options.device, name=name)
     ARGUMENTS.factory_reset = options.factory_reset
+    ARGUMENTS.overlays = getattr(options, "overlay", ())
     if ARGUMENTS.factory_reset and ARGUMENTS.target.name not in FACTORY_RESETS:
         raise FatalError(
             message=f"{ARGUMENTS.target.name} takes no --factory-reset: only"
@@ -537,24 +493,14 @@ def fireos_version(*, build: str, name: str) -> str:
     return f"{base}.{patch}" if patch else ".".join(base)
 
 
-def imply_cannoli(parser: argparse.ArgumentParser, options: argparse.Namespace) -> None:
-    if options.command != UPGRADE:
-        return
-    if options.device not in {None, "cannoli"}:
-        parser.error("cannoli-upgrade takes only --device cannoli")
-    options.device = "cannoli"
-
-
 def laser_options(parser: argparse.ArgumentParser, options: argparse.Namespace) -> bool:
     if options.device == "laser":
         if options.command != UNLOCK:
             parser.error("Laser supports unlock only; see docs/laser.md")
-        if not options.bundle or not options.serial:
-            parser.error("Laser requires --bundle and --serial")
+        if not options.bundle:
+            parser.error("Laser requires --bundle")
         if options.target or options.factory_reset:
             parser.error("Laser takes no TARGET or --factory-reset")
-        if options.command == UNLOCK and options.backup:
-            parser.error("Laser needs no --backup; slot A stays stock")
         return True
     return False
 
@@ -593,6 +539,38 @@ def listed(*, label: str, summary: str) -> list[str]:
             width=74,
         ),
     ]
+
+
+# Applies what an Echo whose unlock starts in a USB loader takes: Cannoli's. It has no
+# bundle to build, so it takes none of Laser's options, and it goes by `unlock` and
+# `stock` alone; it is not shorted either.
+def loader_rules(parser: argparse.ArgumentParser, options: argparse.Namespace) -> bool:
+    device = DEVICES.get(options.device)
+    given = getattr(options, "overlay", [])
+    if device not in LOADER_UNLOCKS:
+        if any(
+            getattr(options, name, None)
+            for name in ("bundle", "check", "select_a", "serial")
+        ):
+            parser.error("Bundle options require --device laser")
+        if given:
+            parser.error("--overlay goes with --device cannoli and unlock")
+        return False
+    if options.command == SHORT:
+        parser.error(
+            f"the {device.title} is not shorted: its unlock starts in its"
+            " bootloader's USB loader. See docs/cannoli.md"
+        )
+    if options.command not in {STOCK, UNLOCK}:
+        parser.error(
+            f"{options.device} takes unlock and stock only; see docs/cannoli.md"
+        )
+    for path in given:  # read now, before anything is written anywhere
+        try:
+            overlay.load(path)
+        except FatalError as error:
+            parser.error(f"{path}: {error.message}")
+    return True
 
 
 def main() -> None:
@@ -672,8 +650,8 @@ def option_parents(*, hidden: bool = False) -> dict[str, argparse.ArgumentParser
         choices=DEVICES,
         help=argparse.SUPPRESS
         if hidden
-        else "choose cannoli or laser for their own routes, "
-        "or choose a device for short. "
+        else "choose the Echo Dot (5th Generation) or Laser for their"
+        " own routes, or a device for short. "
         "Other commands identify the connected Echo. One of: " + ", ".join(DEVICES),
     )
     return made
@@ -703,13 +681,11 @@ def parsed() -> argparse.Namespace:
         ("force", False),
         ("no_update_check", False),
         ("no_wait", False),
-        ("ota_parts", None),
         ("select_a", False),
         ("target", None),
         ("verbose", False),
     ):
         setattr(options, option, getattr(options, option, None) or default)
-    imply_cannoli(parser, options)
     if options.command is None:
         parser.print_help()
         sys.exit(1)
@@ -728,10 +704,10 @@ def parsed() -> argparse.Namespace:
     }.get(options.command, {"factory_reset", "force"})
     if laser_options(parser, options):
         takes = {"device", "force"}
-    elif cannoli_options(parser, options):
+    elif loader_rules(parser, options):
         takes = {"device", "force"}
-        if options.command == RESTORE:
-            takes.add("end_in_fireos")
+        if options.command == STOCK:
+            takes |= {"end_in_fireos", "no_wait"}
     for option in sorted(
         {
             "device",
@@ -840,18 +816,12 @@ def target_help() -> str:
             lines.extend(
                 "  " + line for line in listed(label=label, summary=target.summary)
             )
+        if device in LOADER_UNLOCKS:
+            lines.extend(listed(label=COMMUNITY, summary=NOT_TESTED))
     lines.extend([
         "",
-        "commands for the Echo Dot (5th Generation), Cannoli 8349:",
-        (
-            "  unlock --device cannoli --bundle DIRECTORY "
-            "--serial SERIAL --backup DIRECTORY"
-        ),
-        "      Root slot A and install TWRP in slot B. See docs/cannoli.md",
-        "      to build the required local image bundle.",
-        "",
         "commands for the Amazon Echo (4th Generation), Laser 8349:",
-        "  unlock --device laser --bundle DIRECTORY --serial SERIAL",
+        "  unlock --device laser --bundle DIRECTORY",
         "      Root slot B through a RAM-booted access loader; slot A stays",
         "      stock. See docs/laser.md to build the required local image bundle.",
     ])
