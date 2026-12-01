@@ -204,6 +204,8 @@ def test_a_loader_route_named_with_device_waits_for_no_echo_on_usb(
     monkeypatch.setattr(
         name="named_device", target=identify, value=lambda: pytest.fail("waited")
     )
+    # the target's own check names no Echo either: it asks USB for nothing
+    monkeypatch.setattr(name="check_target", target=identify, value=lambda **_: None)
     monkeypatch.setattr(
         name="bootrom_device",
         target=main,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import types
 from typing import TYPE_CHECKING
@@ -113,8 +114,9 @@ def test_backup_is_verified_private_and_resumable(
 ) -> None:
     report = recovery.backup(saved, inventory(), "bundle-hash")
     assert set(report["volumes"]) == set(ubi.BACKUP_VOLUMES)
-    assert saved.stat().st_mode & 0o777 == 0o700
-    assert all(path.stat().st_mode & 0o777 == 0o600 for path in saved.iterdir())
+    if os.name != "nt":  # Windows keeps no modes
+        assert saved.stat().st_mode & 0o777 == 0o700
+        assert all(path.stat().st_mode & 0o777 == 0o600 for path in saved.iterdir())
     assert not (saved / "backup.partial").exists()
 
 

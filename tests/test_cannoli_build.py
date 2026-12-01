@@ -340,7 +340,8 @@ def test_the_packaged_recipes_and_assets_are_complete() -> None:
     usb = (cannoli_build.ASSETS / "usb.rc").read_bytes()
     assert usb.count(b"${ro.serialno}") == 1
     assert b"@SERIAL@" not in usb
-    assert (cannoli_build.ASSETS / "bind.sh").read_bytes().startswith(b"#!/sbin/sh\n")
+    # as text: a Windows checkout ends its lines with CRLF
+    assert (cannoli_build.ASSETS / "bind.sh").read_text().startswith("#!/sbin/sh\n")
 
 
 def test_write_cpio_keeps_every_header_and_round_trips() -> None:
