@@ -25,9 +25,13 @@ and software used.
 
 USB is exposed on the 3×3 matrix of gold test pads in a recess behind the
 base's rubber foot: the matrix sits in a white silkscreen box between the
-two large gold screw holes. GND is the centre pad of the nine, D− the pad
-straight below GND, and D+ the corner pad to the left of D−.
-[This teardown][teardown] shows the pads.
+two large gold screw holes. Hold the board as it is printed, `FLEX SIDE` at
+the top and a round pad just above the matrix. GND is the centre pad of
+the nine, D− the pad straight below GND, and D+ the corner pad to the left
+of D−. Held the other way up, the same words pick D− and D+ on the other
+side of GND.
+[This visualization][visualization] shows the pads, and [Echo Dot Assist's
+guide][eda-pads] draws the board as printed.
 
 1. Disconnect power and USB.
 2. Solder D+, D−, and ground to a USB cable or breakout. Leave the cable's
@@ -39,7 +43,8 @@ straight below GND, and D+ the corner pad to the left of D−.
 The same three wires are the way back in if rooted Fire OS ever fails to
 start: firebreak starts the Echo in its bootloader and puts TWRP back.
 
-[teardown]: https://www.briandorey.com/post/echo-dot-5th-gen-smart-speaker-teardown#gallery-7
+[visualization]: https://www.briandorey.com/post/echo-dot-5th-gen-smart-speaker-teardown#gallery-7
+[eda-pads]: https://github.com/Gamer92000/echo-dot-assist/blob/main/devices/cannoli/README.md#1-open-the-dot-and-wire-usb
 
 ## Prepare the host
 
