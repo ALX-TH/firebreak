@@ -1372,18 +1372,20 @@ unlock's, not the stock bytes.
   runs a script with the group, without a new login.
 - The script refuses to run as root: the downloads would belong to root, and
   the rules make `sudo` needless.
-- It checks at start that the process has `plugdev`, even for a desktop user
-  covered by `uaccess`, so the check is one question. A user not in the group
-  gets the rules and the commands to add them, starting with `groupadd -f
-  plugdev` because Fedora and Arch have no such group. A user in `/etc/group`
-  whose shell predates that gets `adb kill-server` and the `sg` line. The `sg`
-  line repeats the command as run, interpreter, path and flags included,
-  because a bare relative path is wrong from another directory.
+- It does not demand `plugdev` at start: local desktop users are already
+  covered by `uaccess` in the udev rules, and distributions without `plugdev`
+  (such as Fedora and Arch) may grant USB access through `uaccess` or another
+  group. Instead, `plugdev` is checked only when USB access is actually denied:
+  a user in `/etc/group` whose shell predates joining `plugdev` gets `adb
+  kill-server` and the `sg` line, and anyone else gets the rules and the
+  commands to add them, starting with `groupadd -f plugdev`. The `sg` line
+  repeats the command as run, interpreter, path and flags included, because a
+  bare relative path is wrong from another directory.
 - The process has `plugdev` when it is among its supplementary groups or is
   its effective group. `sg plugdev` sets the effective group and leaves the
   supplementary ones as they were, so a check of the supplementary groups
-  alone refused the very `sg` line it had printed. Found on 2026-11-28 by the
-  simulator's tests on GitHub's Ubuntu runners, which ran them under `sg
+  alone misdiagnosed the very `sg` line it had printed. Found on 2026-11-28 by
+  the simulator's tests on GitHub's Ubuntu runners, which ran them under `sg
   plugdev` after adding the runner user to the group.
 - Without the rules adb lists the Echo as `no permissions`. When that lasts 5
   seconds and nothing else listed is usable, the run stops and prints

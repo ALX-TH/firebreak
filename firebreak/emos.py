@@ -10,11 +10,10 @@ import time
 from firebreak.cache import CACHE
 from firebreak.host import (
     MORE_THAN_ONE,
-    NO_ACCESS,
     USER_SERIAL,
+    access_error,
     child,
     child_path,
-    rerun,
 )
 from firebreak.ui import (
     ARGUMENTS,
@@ -103,7 +102,7 @@ def emos_recovery() -> None:
             f" {this_command()} again."
         )
     if answer == "denied":
-        raise FatalError(message=NO_ACCESS + rerun())
+        raise FatalError(message=access_error())
     if answer != "recovery":
         raise FatalError(message="emOS's serial console did not answer. " + again())
 

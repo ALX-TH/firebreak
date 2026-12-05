@@ -108,6 +108,16 @@ def test_listener_filters_ports_and_recovers_from_open_failure(
         bl2.listen()
 
 
+def test_mismatch_reports_expected_and_received_bytes() -> None:
+    port = Port(IMAGE)
+    port.reply[-9:] = b"\xff\xf3"
+    with pytest.raises(
+        FatalError, match=r"BL2 response mismatch \(expected 00 00, got ff f3\)"
+    ):
+        bl2.upload(port, IMAGE, window=True)
+    assert b"\xd5" not in port.sent
+
+
 @pytest.mark.parametrize("short_at", [1, 5, 9])
 def test_short_writes_abort(short_at: int | None) -> None:
     image = b"\xd0\x0d\xfe\xedabc"
@@ -133,7 +143,7 @@ def test_upload_checks_checksum_before_execution() -> None:
 
 def test_window_mode_gives_up_after_its_start_attempts() -> None:
     port = Port(IMAGE, silent=10**6)
-    with pytest.raises(FatalError, match="mismatch"):
+    with pytest.raises(FatalError, match="no handshake reply to a0"):
         bl2.upload(port, IMAGE, window=True)
     assert port.sent == [b"\xa0"] * bl2.START_ATTEMPTS
     assert port.flushes == bl2.START_ATTEMPTS - 1

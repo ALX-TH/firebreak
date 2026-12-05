@@ -47,7 +47,11 @@ def expect(
     )
     traced(trace, "rx", got)
     if not got.endswith(wanted):
-        raise FatalError(message="BL2 response mismatch; no further command sent")
+        seen = got.hex(" ") if got else "nothing"
+        raise FatalError(
+            message=f"BL2 response mismatch (expected {wanted.hex(' ')}, got {seen});"
+            " no further command sent"
+        )
 
 
 def listen(
@@ -151,7 +155,10 @@ def upload(  # ruff: ignore[complex-structure]
     port.dtr = False
     port.rts = True
     if not started(port, trace=trace, window=window):
-        raise FatalError(message="BL2 response mismatch; no further command sent")
+        raise FatalError(
+            message="BL2 response mismatch (no handshake reply to a0);"
+            " no further command sent"
+        )
     for value in (0x0A, 0x50, 0x05):
         if port.write(bytes([value])) != 1:
             raise FatalError(message="Short BL2 handshake write")

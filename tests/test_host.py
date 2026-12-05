@@ -102,6 +102,32 @@ def pushing(
     return reconnects
 
 
+def test_access_error(*, monkeypatch: pytest.MonkeyPatch) -> None:
+    linux(group_id=46, groups=[46], members=[], monkeypatch=monkeypatch)
+    assert "cannot open the Echo over USB" in host.access_error()
+    linux(effective=46, group_id=46, groups=[], members=["me"], monkeypatch=monkeypatch)
+    assert "cannot open the Echo over USB" in host.access_error()
+    linux(group_id=46, groups=[], members=["me"], monkeypatch=monkeypatch)
+    assert "predates its user joining plugdev" in host.access_error()
+    linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
+    assert "cannot open the Echo over USB" in host.access_error()
+
+
+def test_access_error_elsewhere(*, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(name="platform", target=host.sys, value="darwin")
+    assert "cannot open the Echo over USB" in host.access_error()
+
+
+def test_access_error_without_plugdev(*, monkeypatch: pytest.MonkeyPatch) -> None:
+    linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
+
+    def missing(**_: str) -> None:
+        raise KeyError
+
+    monkeypatch.setattr(name="getgrnam", target=sys.modules["grp"], value=missing)
+    assert "cannot open the Echo over USB" in host.access_error()
+
+
 def test_adb_script(*, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     pushed = []
     monkeypatch.setattr(
@@ -177,18 +203,8 @@ def test_check_python_refuses_a_store_python(
 
 
 def test_check_user(*, monkeypatch: pytest.MonkeyPatch) -> None:
-    linux(group_id=46, groups=[46], members=[], monkeypatch=monkeypatch)
-    host.check_user()
-    linux(group_id=46, groups=[], members=["me"], monkeypatch=monkeypatch)
-    with pytest.raises(
-        expected_exception=FatalError, match="predates its user joining plugdev"
-    ):
-        host.check_user()
     linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
-    with pytest.raises(
-        expected_exception=FatalError, match="cannot open the Echo over USB"
-    ):
-        host.check_user()
+    host.check_user()
 
 
 def test_check_user_elsewhere(*, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -204,13 +220,6 @@ def test_check_user_refuses_root(*, monkeypatch: pytest.MonkeyPatch) -> None:
         host.check_user()
 
 
-def test_check_user_takes_plugdev_as_the_effective_group_sg_gives(
-    *, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    linux(effective=46, group_id=46, groups=[], members=["me"], monkeypatch=monkeypatch)
-    host.check_user()
-
-
 def test_check_user_without_plugdev(*, monkeypatch: pytest.MonkeyPatch) -> None:
     linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
 
@@ -218,10 +227,7 @@ def test_check_user_without_plugdev(*, monkeypatch: pytest.MonkeyPatch) -> None:
         raise KeyError
 
     monkeypatch.setattr(name="getgrnam", target=sys.modules["grp"], value=missing)
-    with pytest.raises(
-        expected_exception=FatalError, match="cannot open the Echo over USB"
-    ):
-        host.check_user()
+    host.check_user()
 
 
 def test_child() -> None:

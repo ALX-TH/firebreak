@@ -67,6 +67,21 @@ STORE_PYTHON = (
 USER_SERIAL = os.environ.get("ANDROID_SERIAL")
 
 
+def access_error() -> str:
+    if sys.platform.startswith("linux"):
+        import grp  # ruff: ignore[import-outside-top-level]
+        import pwd  # ruff: ignore[import-outside-top-level]
+
+        with contextlib.suppress(KeyError):
+            plugdev = grp.getgrnam(name="plugdev")
+            if (
+                plugdev.gr_gid not in {*os.getgroups(), os.getegid()}
+                and pwd.getpwuid(os.getuid()).pw_name in plugdev.gr_mem
+            ):
+                return NEW_GROUP + rerun()
+    return NO_ACCESS + rerun()
+
+
 def adb_script(*, body: str, name: str, work: pathlib.Path) -> bool:
     local = work / name
     with local.open(mode="w", newline="\n") as file:
@@ -122,20 +137,6 @@ def check_root() -> None:
 
 def check_user() -> None:
     check_root()
-    if not sys.platform.startswith("linux"):
-        return
-    import grp  # ruff: ignore[import-outside-top-level]
-    import pwd  # ruff: ignore[import-outside-top-level]
-
-    try:
-        plugdev = grp.getgrnam(name="plugdev")
-    except KeyError:
-        raise FatalError(message=NO_ACCESS + rerun()) from None
-    if plugdev.gr_gid in {*os.getgroups(), os.getegid()}:
-        return
-    if pwd.getpwuid(os.getuid()).pw_name in plugdev.gr_mem:
-        raise FatalError(message=NEW_GROUP + rerun())
-    raise FatalError(message=NO_ACCESS + rerun())
 
 
 def child(*, arguments: list[str] | None = None, name: str) -> list[str]:
@@ -191,7 +192,7 @@ def devices(*, arguments: list[str]) -> str:
         ):
             return output
         time.sleep(1)
-    raise FatalError(message=NO_ACCESS + rerun())
+    raise FatalError(message=access_error())
 
 
 def getvar(*, name: str, strict: bool = False) -> str:

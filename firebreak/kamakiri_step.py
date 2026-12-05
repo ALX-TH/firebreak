@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from firebreak import bootrom
 from firebreak.bootrom_step import bootloader_plan, unwritten
 from firebreak.emmc import EmmcArea
-from firebreak.host import NO_ACCESS, getvar, in_fastboot, rerun
+from firebreak.host import access_error, getvar, in_fastboot
 from firebreak.kamakiri.donut_v1_0_0 import (
     STAGE1_SHA256,
     Client,
@@ -132,7 +132,7 @@ def checked_bootrom(*, device_code: int | None) -> Bootrom:
         port = open_bootrom()
     except NoAccessError as error:
         raise FatalError(
-            message=f"{NO_ACCESS}{rerun()}\n\n{error} {unwritten()}"
+            message=f"{access_error()}\n\n{error} {unwritten()}"
         ) from error
     except (NoLibusbError, NoPyusbError, NotPermittedError) as error:
         raise FatalError(message=f"{error} {unwritten()}") from error

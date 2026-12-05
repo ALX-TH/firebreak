@@ -65,6 +65,17 @@ This project adheres to [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- On Linux, firebreak no longer refuses to start when the user is not in the
+  `plugdev` group. Local desktop users covered by `TAG+="uaccess"` in the udev
+  rules, and distributions without `plugdev` (such as Arch and Fedora), can run
+  without creating or joining `plugdev`; the `plugdev` / `sg plugdev` guidance
+  is now shown only when USB access is actually denied.
+- BL2 upload mismatches now report the expected and received bytes (or
+  `nothing` / `no handshake reply to a0`) so a preloader refusal such as
+  `ff f3` is immediately distinguishable from a missed handshake.
+- `contrib/73-laser.rules` and `contrib/73-cannoli.rules` now set
+  `ENV{ID_MM_DEVICE_IGNORE}="1"` on `0e8d:2000` so ModemManager does not probe
+  the preloader serial port during its brief download window.
 - On Linux, a run under `sg plugdev -c`, the command firebreak itself prints
   when a shell predates its user joining `plugdev`, no longer stops with that
   same message. `sg` makes `plugdev` the effective group, which the check now
