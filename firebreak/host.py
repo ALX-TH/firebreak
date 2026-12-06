@@ -67,7 +67,7 @@ STORE_PYTHON = (
 USER_SERIAL = os.environ.get("ANDROID_SERIAL")
 
 
-def access_error() -> str:
+def access_error(*, advice: str = NO_ACCESS) -> str:
     if sys.platform.startswith("linux"):
         import grp  # ruff: ignore[import-outside-top-level]
         import pwd  # ruff: ignore[import-outside-top-level]
@@ -79,7 +79,7 @@ def access_error() -> str:
                 and pwd.getpwuid(os.getuid()).pw_name in plugdev.gr_mem
             ):
                 return NEW_GROUP + rerun()
-    return NO_ACCESS + rerun()
+    return advice + rerun()
 
 
 def adb_script(*, body: str, name: str, work: pathlib.Path) -> bool:
@@ -133,10 +133,6 @@ def check_python() -> None:
 def check_root() -> None:
     if os.name != "nt" and os.geteuid() == 0:
         raise FatalError(message=AS_ROOT)
-
-
-def check_user() -> None:
-    check_root()
 
 
 def child(*, arguments: list[str] | None = None, name: str) -> list[str]:

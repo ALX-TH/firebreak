@@ -107,13 +107,13 @@ that it is already on the Echo.
 
 Units on another build: the route writes the 8349 system, boot image and
 loader into slot B and leaves the shared `tee1`, `tee2` and `lk` partitions as
-they are. On hardware (2026-12-05), a factory pre-2024 unit running
-`U-Boot 2019.04-g0150e6c9da` (build `4195032452`) rejected the 8349
-`access.img` in the preloader window with `ff f3` (nothing written). Updating
-that unit to build 8888 — which ships the same `lk`, `uboot`
-(`U-Boot 2019.04-g0a0a16d`), and `tee1`/`tee2` as 8349 — allowed `--check` and
-the full slot B install of the 8349 bundle to succeed end to end. Whether an
-older TEE runs the 8349 system is not analysed.
+they are. On 2026-12-05 a unit on its factory build, `4195032452`, with
+`U-Boot 2019.04-g0150e6c9da`, refused the 8349 `access.img` in the preloader
+window with `ff f3`, and nothing was written. Updated to build 8888, with
+`U-Boot 2019.04-g0a0a16d`, the same unit passed `--check` and took the whole
+slot B install of the 8349 bundle. The reporter read 8888's `lk`, `uboot`,
+`tee1` and `tee2` as 8349's; that is not checked here. Whether an older TEE
+runs the 8349 system is not analysed.
 
 ## Prepare the host
 

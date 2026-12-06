@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import struct
 import sys
 import time
@@ -17,11 +18,16 @@ if TYPE_CHECKING:
     Trace = Callable[[str], None]
 
 MAX_IMAGE = 2 * 1024 * 1024
+SHOWN = 16
 START_ATTEMPTS = 6
 USB_ID = (0x0E8D, 0x2000)
 WINDOW_ACK = 1.0
 WINDOW_CHECKSUM = 3.0
 WINDOW_ECHO = 0.5
+
+
+class PortDeniedError(Exception):
+    pass
 
 
 def checksum(data: bytes) -> bytes:
@@ -47,7 +53,7 @@ def expect(
     )
     traced(trace, "rx", got)
     if not got.endswith(wanted):
-        seen = got.hex(" ") if got else "nothing"
+        seen = ("... " if len(got) > SHOWN else "") + got[-SHOWN:].hex(" ") or "nothing"
         raise FatalError(
             message=f"BL2 response mismatch (expected {wanted.hex(' ')}, got {seen});"
             " no further command sent"
@@ -58,6 +64,7 @@ def listen(
     seconds: float = 45, *, ready: threading.Event | None = None
 ) -> serial.Serial:
     deadline = time.monotonic() + seconds
+    denied = ""
     if ready is not None:
         ready.set()
     while time.monotonic() < deadline:
@@ -70,6 +77,8 @@ def listen(
             raise FatalError(
                 message="Multiple preloader ports; connect only the target Echo"
             )
+        if denied and not ports:
+            raise PortDeniedError(denied)
         if ports:
             try:
                 return serial.Serial(
@@ -81,9 +90,12 @@ def listen(
                     write_timeout=30,
                     xonxoff=False,
                 )
-            except (serial.SerialException, OSError):
-                pass
+            except (serial.SerialException, OSError) as error:
+                if getattr(error, "errno", None) == errno.EACCES:
+                    denied = ports[0].device
         time.sleep(0.01)
+    if denied:
+        raise PortDeniedError(denied)
     raise FatalError(
         message="No preloader appeared; power on after the listener starts"
     )

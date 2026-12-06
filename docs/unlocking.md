@@ -1372,10 +1372,10 @@ unlock's, not the stock bytes.
   runs a script with the group, without a new login.
 - The script refuses to run as root: the downloads would belong to root, and
   the rules make `sudo` needless.
-- It does not demand `plugdev` at start: local desktop users are already
-  covered by `uaccess` in the udev rules, and distributions without `plugdev`
-  (such as Fedora and Arch) may grant USB access through `uaccess` or another
-  group. Instead, `plugdev` is checked only when USB access is actually denied:
+- It does not demand `plugdev` at start: a user at the machine is covered by
+  `uaccess` in the udev rules, and Fedora and Arch have no `plugdev` unless one
+  is made, so a start check refused runs that would have worked. Instead,
+  `plugdev` is checked only when USB access is actually denied:
   a user in `/etc/group` whose shell predates joining `plugdev` gets `adb
   kill-server` and the `sg` line, and anyone else gets the rules and the
   commands to add them, starting with `groupadd -f plugdev`. The `sg` line
@@ -1384,8 +1384,8 @@ unlock's, not the stock bytes.
 - The process has `plugdev` when it is among its supplementary groups or is
   its effective group. `sg plugdev` sets the effective group and leaves the
   supplementary ones as they were, so a check of the supplementary groups
-  alone misdiagnosed the very `sg` line it had printed. Found on 2026-11-28 by
-  the simulator's tests on GitHub's Ubuntu runners, which ran them under `sg
+  alone refused the very `sg` line it had printed. Found on 2026-11-28 by the
+  simulator's tests on GitHub's Ubuntu runners, which ran them under `sg
   plugdev` after adding the runner user to the group.
 - Without the rules adb lists the Echo as `no permissions`. When that lasts 5
   seconds and nothing else listed is usable, the run stops and prints
@@ -3978,6 +3978,18 @@ The host checks product, serial, and B capacities before selecting A and
 installing recovery in B. Slot-selection helpers report `cannoli-bcb-1`
 only after their BCB command succeeds. A normal reboot through BL2 starts
 Linux; direct Linux startup from the tested RAM context failed.
+
+On Linux the window is a `/dev/ttyACM*` node, which a user opens only through
+`contrib/73-<device>.rules`. Laser's node could not be opened for its first
+~100 ms, so the listener keeps trying while the port is listed. A port that
+refused it and then left, or still refused it at the deadline, stops the run
+with the rules and the `plugdev` commands rather than `No preloader appeared`,
+which a denied port otherwise read as: with no `plugdev` check at start,
+nothing else catches a user the rules do not cover. The rules also set
+`ID_MM_DEVICE_IGNORE` on `0e8d:2000`, so ModemManager does not probe the node
+inside its 1.3 s; a probe can hold the port or send bytes ahead of the
+handshake. That is read from what ModemManager does with a new `ttyACM`, not
+seen on an Echo.
 
 The U-Boot FIT construction uses the unsigned `hashed-nodes` mechanism
 recorded as [CVE-2026-46728][cannoli-cve]. Original signed metadata moves

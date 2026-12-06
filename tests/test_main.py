@@ -20,7 +20,7 @@ def ran(*, device: Device, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(name="factory_reset", target=main.ARGUMENTS, value=False)
     monkeypatch.setattr(name="target", target=main.ARGUMENTS, value="")
     monkeypatch.setattr(name="which", target=main.shutil, value=lambda **_: "adb")
-    for name in ("check_adb", "check_python", "check_user", "make_cache"):
+    for name in ("check_adb", "check_python", "check_root", "make_cache"):
         monkeypatch.setattr(name=name, target=main, value=lambda: None)
     monkeypatch.setattr(
         name="choose_target",
@@ -273,7 +273,7 @@ def test_a_refused_user_stops_before_the_update_check(
 ) -> None:
     monkeypatch.setattr(name="argv", target=sys, value=["firebreak"])
     monkeypatch.setattr(name="which", target=main.shutil, value=lambda **_: "adb")
-    monkeypatch.setattr(name="check_user", target=main, value=lambda: sys.exit(1))
+    monkeypatch.setattr(name="check_root", target=main, value=lambda: sys.exit(1))
     monkeypatch.setattr(
         name="check_for_update", target=main, value=lambda: pytest.fail("checked")
     )
@@ -301,7 +301,7 @@ def test_a_run_checks_for_an_update_once(*, monkeypatch: pytest.MonkeyPatch) -> 
     checked: list[dict[str, str]] = []
     monkeypatch.setattr(name="argv", target=sys, value=["firebreak", "unlock"])
     monkeypatch.setattr(name="which", target=main.shutil, value=lambda **_: "adb")
-    monkeypatch.setattr(name="check_user", target=main, value=lambda: None)
+    monkeypatch.setattr(name="check_root", target=main, value=lambda: None)
     monkeypatch.setattr(name="check_adb", target=main, value=lambda: sys.exit(1))
     monkeypatch.setattr(
         name="check",
@@ -346,7 +346,7 @@ def test_a_run_with_no_update_check_does_not_check(
         name="argv", target=sys, value=["firebreak", "--no-update-check"]
     )
     monkeypatch.setattr(name="which", target=main.shutil, value=lambda **_: "adb")
-    monkeypatch.setattr(name="check_user", target=main, value=lambda: None)
+    monkeypatch.setattr(name="check_root", target=main, value=lambda: None)
     monkeypatch.setattr(name="check_adb", target=main, value=lambda: sys.exit(1))
     monkeypatch.setattr(
         name="check_for_update", target=main, value=lambda: pytest.fail("checked")

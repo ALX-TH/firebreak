@@ -594,6 +594,33 @@ def test_ram_listens_again_when_the_bootloader_does_not_answer(
 
 
 @pytest.mark.usefixtures("rig")
+def test_ram_names_the_rules_when_the_bootloader_port_is_denied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    order = loader_that(monkeypatch, answers=1)
+
+    def listen(_seconds: float = 45, *, ready: threading.Event | None = None) -> None:
+        order.append("listen")
+        assert ready is not None
+        ready.set()
+        port = "/dev/ttyACM0"
+        raise cannoli.bl2.PortDeniedError(port)
+
+    monkeypatch.setattr(cannoli.bl2, "listen", listen)
+    monkeypatch.setattr(cannoli, "access_error", lambda *, advice: advice + "sg")
+    real, _ = ram_rig(
+        monkeypatch, tmp_path, product="cannoli", serialno=SERIAL, tty=False
+    )
+    with pytest.raises(FatalError) as caught:
+        real.ram(tmp_path / "access.img", "cannoli")
+    assert caught.value.message.startswith("this user cannot open /dev/ttyACM0")
+    assert "contrib/73-cannoli.rules" in caught.value.message
+    assert caught.value.message.endswith("also has:\n\nsg")
+    assert order == ["listen"]
+    assert not cannoli.PROGRESS.open
+
+
+@pytest.mark.usefixtures("rig")
 def test_ram_starts_listening_only_after_the_power_is_cut(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:

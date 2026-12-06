@@ -116,6 +116,7 @@ def test_access_error(*, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_access_error_elsewhere(*, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(name="platform", target=host.sys, value="darwin")
     assert "cannot open the Echo over USB" in host.access_error()
+    assert host.access_error(advice="its own rules\n").startswith("its own rules\n")
 
 
 def test_access_error_without_plugdev(*, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -202,32 +203,17 @@ def test_check_python_refuses_a_store_python(
         host.check_python()
 
 
-def test_check_user(*, monkeypatch: pytest.MonkeyPatch) -> None:
-    linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
-    host.check_user()
-
-
-def test_check_user_elsewhere(*, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_root_elsewhere(*, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(name="geteuid", raising=False, target=os, value=lambda: 1000)
     monkeypatch.setattr(name="platform", target=host.sys, value="darwin")
-    host.check_user()
+    host.check_root()
 
 
 @pytest.mark.skipif(condition=os.name == "nt", reason="Windows has no root")
-def test_check_user_refuses_root(*, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_root_refuses_root(*, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(name="geteuid", raising=False, target=os, value=lambda: 0)
     with pytest.raises(expected_exception=FatalError, match="not as root"):
-        host.check_user()
-
-
-def test_check_user_without_plugdev(*, monkeypatch: pytest.MonkeyPatch) -> None:
-    linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
-
-    def missing(**_: str) -> None:
-        raise KeyError
-
-    monkeypatch.setattr(name="getgrnam", target=sys.modules["grp"], value=missing)
-    host.check_user()
+        host.check_root()
 
 
 def test_child() -> None:

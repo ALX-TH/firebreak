@@ -465,7 +465,10 @@ sudo udevadm trigger
 sudo usermod -aG plugdev,dialout "$USER"
 ```
 
-Log out and back in if your account was added to either group.
+Log out and back in if your account was added to either group. A user at
+the machine needs neither: `TAG+="uaccess"` in `contrib/73-brownie.rules`
+covers a local desktop session, and the groups matter over SSH or on a host
+without systemd's `uaccess`.
 
 ## What firebreak downloads
 
