@@ -254,6 +254,7 @@ def test_devices(*, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_devices_without_permission(*, monkeypatch: pytest.MonkeyPatch) -> None:
     asked = answers(monkeypatch=monkeypatch, replies=["???? no permissions\n"])
+    linux(group_id=46, groups=[], members=[], monkeypatch=monkeypatch)
     with pytest.raises(
         expected_exception=FatalError, match="cannot open the Echo over USB"
     ):
