@@ -143,7 +143,7 @@ def argv(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> list[dict[str, obj
     monkeypatch.setattr(
         __main__.sys, "argv", ["firebreak", *arguments, "--no-update-check"]
     )
-    for name in ("check_python", "check_user", "check_adb", "make_cache"):
+    for name in ("check_python", "check_root", "check_adb", "make_cache"):
         monkeypatch.setattr(__main__, name, lambda: None)
     monkeypatch.setattr(__main__.shutil, "which", lambda **_: "tool")
     calls: list[dict[str, object]] = []

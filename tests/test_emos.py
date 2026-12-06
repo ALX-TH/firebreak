@@ -10,7 +10,7 @@ import pytest
 import serial
 from serial.tools import list_ports
 
-from firebreak import emos
+from firebreak import emos, host
 from firebreak.ui import FatalError
 
 if TYPE_CHECKING:
@@ -123,6 +123,7 @@ def test_a_console_that_does_not_start_recovery_stops_the_run(
     *, answer: str, monkeypatch: pytest.MonkeyPatch, platform: str, said: str
 ) -> None:
     monkeypatch.setattr(name="platform", target=emos.sys, value=platform)
+    monkeypatch.setattr(name="access_error", target=emos, value=lambda: host.NO_ACCESS)
     ran(monkeypatch=monkeypatch, stdout=answer)
     with pytest.raises(FatalError, match=said):
         emos.stage_emos()

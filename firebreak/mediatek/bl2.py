@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import struct
 import sys
 import time
@@ -17,11 +18,16 @@ if TYPE_CHECKING:
     Trace = Callable[[str], None]
 
 MAX_IMAGE = 2 * 1024 * 1024
+SHOWN = 16
 START_ATTEMPTS = 6
 USB_ID = (0x0E8D, 0x2000)
 WINDOW_ACK = 1.0
 WINDOW_CHECKSUM = 3.0
 WINDOW_ECHO = 0.5
+
+
+class PortDeniedError(Exception):
+    pass
 
 
 def checksum(data: bytes) -> bytes:
@@ -47,13 +53,18 @@ def expect(
     )
     traced(trace, "rx", got)
     if not got.endswith(wanted):
-        raise FatalError(message="BL2 response mismatch; no further command sent")
+        seen = ("... " if len(got) > SHOWN else "") + got[-SHOWN:].hex(" ") or "nothing"
+        raise FatalError(
+            message=f"BL2 response mismatch (expected {wanted.hex(' ')}, got {seen});"
+            " no further command sent"
+        )
 
 
 def listen(
     seconds: float = 45, *, ready: threading.Event | None = None
 ) -> serial.Serial:
     deadline = time.monotonic() + seconds
+    denied = ""
     if ready is not None:
         ready.set()
     while time.monotonic() < deadline:
@@ -66,6 +77,8 @@ def listen(
             raise FatalError(
                 message="Multiple preloader ports; connect only the target Echo"
             )
+        if denied and not ports:
+            raise PortDeniedError(denied)
         if ports:
             try:
                 return serial.Serial(
@@ -77,9 +90,12 @@ def listen(
                     write_timeout=30,
                     xonxoff=False,
                 )
-            except (serial.SerialException, OSError):
-                pass
+            except (serial.SerialException, OSError) as error:
+                if getattr(error, "errno", None) == errno.EACCES:
+                    denied = ports[0].device
         time.sleep(0.01)
+    if denied:
+        raise PortDeniedError(denied)
     raise FatalError(
         message="No preloader appeared; power on after the listener starts"
     )
@@ -151,7 +167,10 @@ def upload(  # ruff: ignore[complex-structure]
     port.dtr = False
     port.rts = True
     if not started(port, trace=trace, window=window):
-        raise FatalError(message="BL2 response mismatch; no further command sent")
+        raise FatalError(
+            message="BL2 response mismatch (no handshake reply to a0);"
+            " no further command sent"
+        )
     for value in (0x0A, 0x50, 0x05):
         if port.write(bytes([value])) != 1:
             raise FatalError(message="Short BL2 handshake write")

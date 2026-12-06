@@ -60,10 +60,14 @@ sudo udevadm trigger
 sudo usermod -aG plugdev,dialout "$USER"
 ```
 
-Log out and back in if your account was added to either group. On Windows,
-running `uv run firebreak` natively rather than in WSL is reported to be
-what catches the bootloader's short USB window: pyserial sees it as a COM
-port at once, where a USB bridge in WSL does not attach in time. Fastboot
+Log out and back in if your account was added to either group. A user at
+the machine needs neither: `TAG+="uaccess"` in `contrib/73-cannoli.rules`
+covers a local desktop session, and the groups matter over SSH or on a host
+without systemd's `uaccess`.
+
+On Windows, running `uv run firebreak` natively rather than in WSL is reported
+to be what catches the bootloader's short USB window: pyserial sees it as a
+COM port at once, where a USB bridge in WSL does not attach in time. Fastboot
 there needs Amazon's vendor ID in `%USERPROFILE%\.android\adb_usb.ini`
 (`0x1949`) and Android's bootloader driver. Keep the Echo off Wi-Fi until it
 is rooted, so an update cannot replace the supported firmware.

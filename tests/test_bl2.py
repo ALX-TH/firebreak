@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import struct
 import types
 
@@ -68,6 +69,28 @@ def ticking_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return now
 
 
+def denied_listener(
+    monkeypatch: pytest.MonkeyPatch, *, opens: bool = False, present: int
+) -> list[str]:
+    port = types.SimpleNamespace(device="/dev/ttyACM0", pid=0x2000, vid=0x0E8D)
+    looked: list[str] = []
+
+    def comports() -> list[object]:
+        looked.append("look")
+        return [port] if len(looked) <= present else []
+
+    def opened(*_args: object, **_kwargs: object) -> str:
+        if opens and len(looked) > 1:
+            return "port"
+        raise bl2.serial.SerialException(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(bl2.sys, "platform", "linux")
+    monkeypatch.setattr(bl2.serial.tools.list_ports, "comports", comports)
+    monkeypatch.setattr(bl2.serial, "Serial", opened)
+    monkeypatch.setattr(bl2.time, "sleep", lambda _: None)
+    return looked
+
+
 def test_invalid_image_and_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     port = Port(b"bad")
     with pytest.raises(FatalError, match="Invalid"):
@@ -108,6 +131,53 @@ def test_listener_filters_ports_and_recovers_from_open_failure(
         bl2.listen()
 
 
+def test_listener_names_a_port_it_may_not_open_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    denied_listener(monkeypatch, present=10**6)
+    clock = iter([0, 1, 2, 46])
+    monkeypatch.setattr(bl2.time, "monotonic", lambda: next(clock))
+    with pytest.raises(bl2.PortDeniedError, match="/dev/ttyACM0"):
+        bl2.listen()
+
+
+def test_listener_names_a_port_it_may_not_open_once_the_window_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looked = denied_listener(monkeypatch, present=3)
+    with pytest.raises(bl2.PortDeniedError, match="/dev/ttyACM0"):
+        bl2.listen()
+    assert len(looked) == 4
+
+
+def test_listener_opens_a_port_once_udev_lets_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    denied_listener(monkeypatch, opens=True, present=10**6)
+    assert bl2.listen() == "port"
+
+
+def test_mismatch_reports_expected_and_received_bytes() -> None:
+    port = Port(IMAGE)
+    port.reply[-9:] = b"\xff\xf3"
+    with pytest.raises(
+        FatalError, match=r"BL2 response mismatch \(expected 00 00, got ff f3\)"
+    ):
+        bl2.upload(port, IMAGE, window=True)
+    assert b"\xd5" not in port.sent
+
+
+def test_mismatch_shows_only_the_tail_of_a_long_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bl2, "until_read", lambda *_a, **_k: b"\x01" * 40 + b"\xff")
+    with pytest.raises(FatalError, match=r"got \.\.\. (01 ){15}ff\)"):
+        bl2.expect(Port(IMAGE), b"\x00", until=True)
+    monkeypatch.setattr(bl2, "read", lambda *_a, **_k: b"")
+    with pytest.raises(FatalError, match=r"got nothing\)"):
+        bl2.expect(Port(IMAGE), b"\x00")
+
+
 @pytest.mark.parametrize("short_at", [1, 5, 9])
 def test_short_writes_abort(short_at: int | None) -> None:
     image = b"\xd0\x0d\xfe\xedabc"
@@ -133,7 +203,7 @@ def test_upload_checks_checksum_before_execution() -> None:
 
 def test_window_mode_gives_up_after_its_start_attempts() -> None:
     port = Port(IMAGE, silent=10**6)
-    with pytest.raises(FatalError, match="mismatch"):
+    with pytest.raises(FatalError, match="no handshake reply to a0"):
         bl2.upload(port, IMAGE, window=True)
     assert port.sent == [b"\xa0"] * bl2.START_ATTEMPTS
     assert port.flushes == bl2.START_ATTEMPTS - 1

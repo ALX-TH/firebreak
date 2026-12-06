@@ -15,7 +15,14 @@ from firebreak.android.ota import extract
 from firebreak.cache import CACHE, fetch, unpack
 from firebreak.devices import BUILDS, LOADER_UNLOCKS, brownie
 from firebreak.devices.cannoli import Backup, LoadRam, Repack, Upgrade
-from firebreak.host import adb_shell, adb_state, devices, in_fastboot, usb_serial
+from firebreak.host import (
+    access_error,
+    adb_shell,
+    adb_state,
+    devices,
+    in_fastboot,
+    usb_serial,
+)
 from firebreak.mediatek import bl2
 from firebreak.plugin import FastbootFlash, Nand, Reboot, Step, Unlock, Write
 from firebreak.states import State
@@ -285,6 +292,9 @@ class Transport:
                     with future.result(timeout=50) as port:
                         PROGRESS.note(message="The Echo's bootloader answered.")
                         bl2.upload(port, data)
+                except bl2.PortDeniedError as error:
+                    PROGRESS.end(failed=True)
+                    raise FatalError(message=port_denied(port=str(error))) from None
                 except FatalError as error:
                     if error.message != NO_PRELOADER or attempt == BL2_ROUNDS - 1:
                         PROGRESS.end(failed=True)
@@ -476,6 +486,16 @@ def nand() -> Nand:
         recovery_config=cannoli_build.RECOVERY,
         stock=STOCK,
         system_limit=cannoli_repack.SYSTEM_LIMIT,
+    )
+
+
+def port_denied(*, port: str) -> str:
+    product = nand().product
+    return access_error(
+        advice=f"this user cannot open {port}, the Echo's bootloader, so nothing"
+        f" was sent. contrib/73-{product}.rules gives it to plugdev and to a user"
+        f" at the machine; docs/{product}.md installs it.\n\nThen run it again"
+        " with the new group, which a new login also has:\n\n"
     )
 
 

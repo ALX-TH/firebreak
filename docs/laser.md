@@ -105,10 +105,15 @@ Every run writes all ten pieces. A reflash therefore takes a few minutes
 longer than it might, but no run can ever skip a piece on the assumption
 that it is already on the Echo.
 
-Units on another build: the route was shown on a unit on 8349 only. It
-writes the 8349 system, boot image and loader into slot B and leaves the
-shared `tee1`, `tee2` and `lk` partitions as they are. Whether an older
-TEE runs the 8349 system is not analysed.
+Units on another build: the route writes the 8349 system, boot image and
+loader into slot B and leaves the shared `tee1`, `tee2` and `lk` partitions as
+they are. On 2026-12-05 a unit on its factory build, `4195032452`, with
+`U-Boot 2019.04-g0150e6c9da`, refused the 8349 `access.img` in the preloader
+window with `ff f3`, and nothing was written. Updated to build 8888, with
+`U-Boot 2019.04-g0a0a16d`, the same unit passed `--check` and took the whole
+slot B install of the 8349 bundle. The reporter read 8888's `lk`, `uboot`,
+`tee1` and `tee2` as 8349's; that is not checked here. Whether an older TEE
+runs the 8349 system is not analysed.
 
 ## Prepare the host
 
@@ -126,8 +131,10 @@ sudo udevadm trigger
 sudo usermod -aG plugdev "$USER"
 ```
 
-Log out and back in if your account was added. Keep the Echo off Wi-Fi
-until rooting completes, so an update cannot replace the supported
+Log out and back in if your account was added (`plugdev` is only needed over
+SSH or on hosts without systemd `uaccess`; `TAG+="uaccess"` in
+`contrib/73-laser.rules` already covers a local desktop session). Keep the Echo
+off Wi-Fi until rooting completes, so an update cannot replace the supported
 firmware.
 
 ## Connect USB

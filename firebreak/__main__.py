@@ -46,7 +46,7 @@ from firebreak.entry import (
     short_entry,
     twrp_entry,
 )
-from firebreak.host import check_adb, check_python, check_root, check_user
+from firebreak.host import check_adb, check_python, check_root
 from firebreak.identify import choices, choose_target
 from firebreak.plugin import FireOs6, Target
 from firebreak.restore import restore
@@ -446,7 +446,7 @@ def cli() -> None:
             raise FatalError(
                 message=tool + " not found: install Android platform-tools"
             )
-    check_user()
+    check_root()
     if not options.no_update_check:
         check_for_update()
     check_adb()

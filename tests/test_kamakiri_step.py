@@ -290,6 +290,11 @@ def test_the_step_prints_the_udev_rules_when_linux_denies_the_bootrom(
         raise NoAccessError(message)
 
     monkeypatch.setattr(name="open_bootrom", target=kamakiri_step, value=denied)
+    monkeypatch.setattr(
+        name="access_error",
+        target=kamakiri_step,
+        value=lambda: NO_ACCESS + "sg plugdev -c firebreak",
+    )
     with pytest.raises(expected_exception=FatalError) as stopped:
         kamakiri_step.waited(device_code=HARDWARE)
     assert stopped.value.message.startswith(NO_ACCESS)
