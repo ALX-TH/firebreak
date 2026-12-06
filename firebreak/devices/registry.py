@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from firebreak.devices import biscuit, cannoli, crown, donut, laser, radar
+from firebreak.devices import biscuit, brownie, cannoli, crown, donut, laser, radar
 
 if TYPE_CHECKING:
     from firebreak.cache import Download
@@ -13,6 +13,7 @@ BY_NAME = "/dev/block/platform/mtk-msdc.0/by-name"
 LITTLE_KERNEL_DESCRIPTION = re.compile(pattern=r"[0-9a-f]{7,8}-\d{8}_\d{6}")
 SUPPORTED = (
     biscuit.CONFIG,
+    brownie.CONFIG,
     cannoli.CONFIG,
     crown.CONFIG,
     donut.CONFIG,

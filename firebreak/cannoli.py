@@ -13,13 +13,13 @@ import time
 from firebreak import cannoli_build, cannoli_repack, overlay, updates
 from firebreak.android.ota import extract
 from firebreak.cache import CACHE, fetch, unpack
-from firebreak.devices import BUILDS, LOADER_UNLOCKS
-from firebreak.devices.cannoli import BCB, Backup, LoadRam, Repack, Upgrade
+from firebreak.devices import BUILDS, LOADER_UNLOCKS, brownie
+from firebreak.devices.cannoli import Backup, LoadRam, Repack, Upgrade
 from firebreak.host import adb_shell, adb_state, devices, in_fastboot, usb_serial
 from firebreak.mediatek import bl2
-from firebreak.plugin import FastbootFlash, Reboot, Step, Unlock, Write
+from firebreak.plugin import FastbootFlash, Nand, Reboot, Step, Unlock, Write
 from firebreak.states import State
-from firebreak.ubi import B_VOLUMES, Recovery, Volume, digest, require
+from firebreak.ubi import B_VOLUMES, FAILED, Recovery, Volume, digest, require
 from firebreak.ui import (
     ARGUMENTS,
     PROGRESS,
@@ -30,7 +30,7 @@ from firebreak.ui import (
     say,
 )
 
-ADB_FAILED = "Cannoli ADB operation failed; inspect the device before retrying"
+ADB_FAILED = "Cannoli " + FAILED
 BL2_ROUNDS = 4
 BOOTLOADER = (
     "write the 8349 bootloader, four volumes, which a 2022 unit needs for its LED ring"
@@ -138,12 +138,13 @@ class Carrying:
     def load(self, step: LoadRam) -> None:
         self.transport.ram(self.made.image(step.image), step.product)
         if step.image == "access":
+            limits, title = nand().limits, nand().product.title()
             for name in B_VOLUMES:
                 size = self.transport.variable("partition-size:" + name)
                 require(
                     bool(re.fullmatch(r"(?:0x)?[0-9a-fA-F]+", size))
-                    and int(size, 16) == LIMITS[name],
-                    "Unexpected Cannoli B partition size",
+                    and int(size, 16) == limits[name],
+                    f"Unexpected {title} B partition size",
                 )
 
     def perform(self, step: Step) -> None:
@@ -222,10 +223,11 @@ class Parts:
     """Images firebreak read out of the pinned OTA."""
 
     directory: pathlib.Path
+    images: dict[str, str] = dataclasses.field(default_factory=lambda: UPGRADE_PARTS)
 
     def image(self, name: str) -> pathlib.Path:
         # A stock image, named by the volume it is written to or by its own file.
-        file = UPGRADE_PARTS.get(name, name + ".img")
+        file = self.images.get(name, name + ".img")
         found = self.directory / file
         require(found.is_file(), "The OTA gave no " + file)
         return found
@@ -247,7 +249,8 @@ class Transport:
             )
         except (subprocess.SubprocessError, OSError) as error:
             raise FatalError(
-                message="Cannoli fastboot failed; no further writes attempted"
+                message=f"{nand().product.title()} fastboot failed; no further writes"
+                " attempted"
             ) from error
         text = result.stdout.decode()
         require("FAILED" not in text, "Fastboot reported failure")
@@ -336,7 +339,7 @@ def adopt(recovery: Recovery) -> None:
 
 def back_up(recovery: Recovery) -> None:
     PROGRESS.begin(estimate=180, label="backing up slot A, slot B and misc")
-    directory = backup_root() / ("cannoli-" + (recovery.serial or "unknown"))
+    directory = backup_root() / (nand().product + "-" + (recovery.serial or "unknown"))
     unlock = LOADER_UNLOCKS[ARGUMENTS.target.device]
     label = f"{unlock.name} {unlock.source.sha256[:12]}"
     recovery.backup(directory, recovery.volumes(), label)
@@ -363,14 +366,15 @@ def bootloader(*, ask: bool, parts: Parts, recovery: Recovery) -> None:
     A launch unit's bootloader does not start the 8349 SCP, and its LED ring
     stays dark until it is written. Nothing here is one-way.
     """
+    bootloader, title = nand().bootloader, nand().bootloader_ask
     differing = [
-        name for name in BRHGPTLK if not recovery.raw_carries(name, parts.image(name))
+        name for name in bootloader if not recovery.raw_carries(name, parts.image(name))
     ]
     if not differing:
         return
     if ask:
-        confirm(force=SESSION.no_wait, what=BOOTLOADER)
-    for name in BRHGPTLK:
+        confirm(force=SESSION.no_wait, what=title)
+    for name in bootloader:
         PROGRESS.begin(estimate=30, label=f"write the 8349 bootloader: {name}")
         if name not in differing:
             PROGRESS.end(skipped=True)
@@ -380,7 +384,7 @@ def bootloader(*, ask: bool, parts: Parts, recovery: Recovery) -> None:
 
 
 def carries_8349(recovery: Recovery, volume: Volume) -> bool:
-    size, checksum = PREREQUISITES[volume.name]
+    size, checksum = nand().prerequisites[volume.name]
     return (
         not volume.updating
         and volume.used >= size
@@ -390,23 +394,24 @@ def carries_8349(recovery: Recovery, volume: Volume) -> bool:
 
 # Read the stock images this route writes out of the pinned OTA, once.
 def extracted() -> Parts:
-    PARTS.mkdir(exist_ok=True, parents=True)
-    parts = Parts(PARTS)
-    names = (*UPGRADE_PARTS, *BRHGPTLK)
-    files = {name: UPGRADE_PARTS.get(name, name + ".img") for name in names}
-    if not all((PARTS / file).is_file() for file in files.values()):
+    tables = nand()
+    tables.parts.mkdir(exist_ok=True, parents=True)
+    parts = Parts(tables.parts, tables.images)
+    names = (*tables.images, *tables.bootloader)
+    files = {name: tables.images.get(name, name + ".img") for name in names}
+    if not all((tables.parts / file).is_file() for file in files.values()):
         build = ARGUMENTS.build or ARGUMENTS.target.installs.build
         update = updates.download(build=build, builds=BUILDS[ARGUMENTS.target.device])
         wanted = tuple(
-            dict.fromkeys(file.removesuffix(".img") for file in UPGRADE_PARTS.values())
+            dict.fromkeys(file.removesuffix(".img") for file in tables.images.values())
         )
-        extract(update=update, wanted=(*wanted, *BRHGPTLK), work=PARTS)
+        extract(update=update, wanted=(*wanted, *tables.bootloader), work=tables.parts)
     verify_parts(parts)
     return parts
 
 
 def fits(parts: Parts, volumes: dict[str, Volume]) -> None:
-    for name in UPGRADE_PARTS:
+    for name in nand().images:
         require(
             parts.image(name).stat().st_size <= volumes[name].capacity,
             "OTA part exceeds its volume: " + name,
@@ -425,20 +430,53 @@ def layers() -> tuple[overlay.Overlay, ...]:
 
 
 def loaders_of(parts: Parts, size: int) -> dict[str, bytes]:
-    return cannoli_build.loaders(parts.image("uboot").read_bytes(), recovery=size)
+    return cannoli_build.loaders(
+        parts.image("uboot").read_bytes(), nand=nand(), recovery=size
+    )
 
 
 # Make every image this unlock writes over fastboot or from the PC.
 def made(unlock: Unlock) -> Made:
+    tables = nand()
     parts = extracted()
     recovery = unpack(download=unlock.source)
     boot_b = cannoli_build.recovery(
         parts.image("boot").read_bytes(),
         (recovery / "ramdisk-recovery.img").read_bytes(),
         (recovery / "libminuitwrp.so").read_bytes(),
+        nand=tables,
     )
     save({"boot_b": boot_b, **loaders_of(parts, len(boot_b))})
-    return Made(MADE)
+    return Made(tables.made)
+
+
+# What the UBI route needs of the Echo in front of it: another NAND Echo's device module
+# holds its own, and Cannoli's are this module's own tables, read as they stand.
+def nand() -> Nand:
+    device = getattr(ARGUMENTS.target, "device", None)
+    if device is brownie.BROWNIE:
+        return brownie.NAND
+    return Nand(
+        assets=cannoli_build.ASSETS,
+        boot_limit=cannoli_build.BOOT_LIMIT,
+        bootloader=BRHGPTLK,
+        bootloader_ask=BOOTLOADER,
+        efuse_ask=EFUSE,
+        fstab=cannoli_repack.FSTAB,
+        images=UPGRADE_PARTS,
+        key=cannoli_build.KEY,
+        limits=LIMITS,
+        load=cannoli_build.LOAD,
+        made=MADE,
+        order=UPGRADE_ORDER,
+        parts=PARTS,
+        prerequisites=PREREQUISITES,
+        product="cannoli",
+        ramdisk_rc=cannoli_build.RAMDISK_RC,
+        recovery_config=cannoli_build.RECOVERY,
+        stock=STOCK,
+        system_limit=cannoli_repack.SYSTEM_LIMIT,
+    )
 
 
 def repacked(
@@ -453,17 +491,19 @@ def repacked(
     )
     return cannoli_repack.repack(
         daemon=daemon / "adbd",
+        nand=nand(),
         overlays=overlays,
         recovery=recovery,
-        stock=Parts(PARTS).image("system"),
+        stock=Parts(nand().parts, nand().images).image("system"),
         tools=tools,
     )
 
 
 def save(images: dict[str, bytes]) -> None:
-    MADE.mkdir(exist_ok=True, parents=True)
+    made = nand().made
+    made.mkdir(exist_ok=True, parents=True)
     for name, data in images.items():
-        (MADE / (name + ".img")).write_bytes(data)
+        (made / (name + ".img")).write_bytes(data)
 
 
 def stage_loader() -> None:
@@ -471,10 +511,10 @@ def stage_loader() -> None:
     unlock = LOADER_UNLOCKS[ARGUMENTS.target.device]
     stock = ARGUMENTS.target.unlock is None
     confirm(force=SESSION.no_wait, what=STOCK_WRITE if stock else FIRST_WRITE)
-    recovery = Recovery(usb_serial())
+    recovery = Recovery(usb_serial(), product=nand().product)
     carrying = Carrying(
         made=made(unlock=unlock),
-        parts=Parts(PARTS),
+        parts=Parts(nand().parts, nand().images),
         recovery=recovery,
         stock=stock,
         transport=Transport(recovery),
@@ -497,7 +537,12 @@ def stage_restore() -> None:
     boots stock; the bootloader's USB loader is the way back into either case.
     """
     loader = LOADER_UNLOCKS[ARGUMENTS.target.device]
-    recovery = Recovery(usb_serial())
+    select = next(
+        step
+        for step in loader.plan
+        if isinstance(step, LoadRam) and step.image == "select-a"
+    )
+    recovery = Recovery(usb_serial(), product=nand().product)
     recovery.check()
     require("system_b" in recovery.volumes(), "This Dot has no system_b volume")
     recovery.stage_helper(fetch(download=loader.files["ubivol"]))
@@ -506,7 +551,7 @@ def stage_restore() -> None:
     bootloader(ask=True, parts=parts, recovery=recovery)
     save(loaders_of(parts, 0))
     Carrying(
-        made=Made(MADE),
+        made=Made(nand().made),
         parts=parts,
         recovery=recovery,
         stock=True,
@@ -526,7 +571,7 @@ def stage_restore() -> None:
             label="write slot B's stock bootloader",
             target="uboot_b",
         ),
-        LoadRam(image="select-a", label="select slot A", product=BCB),
+        LoadRam(image="select-a", label="select slot A", product=select.product),
         Reboot(label="restart into stock Fire OS"),
     ))
 
@@ -537,7 +582,7 @@ def stage_root() -> None:
     given = (
         layers()
     )  # read first: one that cannot be read stops before the Echo is touched
-    recovery = Recovery(usb_serial())
+    recovery = Recovery(usb_serial(), product=nand().product)
     recovery.check()
     require(
         not stale(recovery),
@@ -555,14 +600,14 @@ def stage_root() -> None:
     carrying = Carrying(
         daemon=adbd,
         layers=given,
-        made=Made(MADE),
+        made=Made(nand().made),
         parts=parts,
         recovery=recovery,
         stock=False,
         tools=tools,
         transport=Transport(recovery),
     )
-    begin = unlock.plan.index(Upgrade()) + 1
+    begin = unlock.plan.index(Backup())
     tail = unlock.plan[begin:]
     last = max(i for i, step in enumerate(tail) if isinstance(step, LoadRam))
     carrying.run(tail[:last])
@@ -577,11 +622,12 @@ def stage_root() -> None:
 
 def stage_upgrade() -> None:
     """Bring a unit on firmware before 8349 up to it, asking about the eFuse first."""
-    recovery = Recovery(usb_serial())
+    recovery = Recovery(usb_serial(), product=nand().product)
     recovery.check()
     volumes = recovery.volumes()
+    images = nand().images
     require(
-        set(UPGRADE_PARTS) <= set(volumes),
+        set(images) <= set(volumes),
         "8349 upgrade volumes are missing on this unit",
     )
     if not stale(recovery):
@@ -589,8 +635,8 @@ def stage_upgrade() -> None:
     say(text="Reading the Echo's protected volumes")
     parts = extracted()
     fits(parts, volumes)
-    recovery.unmounted({name: volumes[name] for name in UPGRADE_PARTS})
-    confirm(force=SESSION.no_wait, what=EFUSE)
+    recovery.unmounted({name: volumes[name] for name in images})
+    confirm(force=SESSION.no_wait, what=nand().efuse_ask)
     loader = LOADER_UNLOCKS[ARGUMENTS.target.device]
     recovery.stage_helper(fetch(download=loader.files["ubivol"]))
     upgrade(parts=parts, recovery=recovery)
@@ -603,8 +649,9 @@ def stale(recovery: Recovery) -> bool:
     serial = recovery.serial or usb_serial()
     if serial not in STALE:
         volumes = recovery.volumes()
-        STALE[serial] = not set(PREREQUISITES) <= set(volumes) or any(
-            not carries_8349(recovery, volumes[name]) for name in PREREQUISITES
+        needed = nand().prerequisites
+        STALE[serial] = not set(needed) <= set(volumes) or any(
+            not carries_8349(recovery, volumes[name]) for name in needed
         )
     return STALE[serial]
 
@@ -620,7 +667,7 @@ def state() -> State:
         return twrp()
     if connected == "device":
         rooted = (
-            adb_shell(command="getprop ro.product.device") == "cannoli"
+            adb_shell(command="getprop ro.product.device") == nand().product
             and adb_shell(command="id -u") == "0"
             and adb_shell(command="getprop ro.adb.secure") == "0"
         )
@@ -632,7 +679,7 @@ def state() -> State:
 
 
 def twrp() -> State:
-    recovery = Recovery(usb_serial())
+    recovery = Recovery(usb_serial(), product=nand().product)
     try:
         recovery.check()
     except FatalError:
@@ -643,13 +690,14 @@ def twrp() -> State:
 def upgrade(*, parts: Parts, recovery: Recovery) -> None:
     """Write the nine 8349 volumes a 2022 unit needs, then the bootloader."""
     volumes = recovery.volumes()
-    for name in UPGRADE_ORDER:
+    needed = nand().prerequisites
+    for name in nand().order:
         PROGRESS.begin(estimate=120, label=f"write stock 8349 {name}")
         recovery.write(volumes[name], parts.image(name))
         PROGRESS.end()
     say(text="Re-reading the protected volumes")
     current = recovery.volumes()
-    for name in PREREQUISITES:
+    for name in needed:
         require(
             carries_8349(recovery, current[name]),
             "Prerequisite volume still differs: " + name,
@@ -659,13 +707,17 @@ def upgrade(*, parts: Parts, recovery: Recovery) -> None:
 
 def verify_parts(parts: Parts) -> None:
     """Check the OTA's images against the 8349 ones this route was validated with."""
+    stock, bootloader = nand().stock, nand().bootloader
     pins = {
-        **STOCK,
-        "mcupm_b": STOCK["mcupm_a"],
-        "scp_b": STOCK["scp_a"],
-        **dict.fromkeys(BRHGPTLK, STOCK["brhgptlk"]),
+        **stock,
+        **{
+            name: stock[name[:-2] + "_a"]
+            for name in nand().images
+            if name.endswith("_b") and name not in stock
+        },
     }
-    for name in (*UPGRADE_PARTS, *BRHGPTLK):
+    pins.update(dict.fromkeys(bootloader, stock.get("brhgptlk")))
+    for name in (*nand().images, *bootloader):
         image = parts.image(name)
         require(
             (image.stat().st_size, digest(image)) == pins[name],
@@ -679,7 +731,7 @@ def wait_recovery(recovery: Recovery) -> None:
         try:
             recovery.check()
         except FatalError as error:
-            if error.message == ADB_FAILED:
+            if error.message == f"{nand().product.title()} {FAILED}":
                 adopt(recovery)
             time.sleep(2)
         else:

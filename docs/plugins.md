@@ -240,6 +240,24 @@ one has its own stage table (`route.loader_stages`) and its own probe
 (`cannoli.state`), and the loop runs a stage for a state it otherwise only
 waits in, such as nothing on USB, when the device's table has one.
 
+brownie, the Echo Dot (4th Generation), declares the same route,
+`bl2-brownie-v1.0.0`, in `firebreak/devices/brownie.py`: twelve steps, as
+every build of it ships one firmware and there is nothing to bring an Echo
+up to, and with its recovery loader started in the RAM rather than written
+to `uboot_b`. What the route needs of one such Echo is a frozen `Nand` table
+(`firebreak/plugin.py`), and `cannoli.nand()` returns the one of the device a
+run is aimed at. Cannoli's own tables stay where they were, in
+`firebreak/cannoli*.py`; another Echo's go in its device module. A table
+names the images the route makes and the patch table of each (`recipes`;
+Cannoli's five are the default), where those tables are, the key BL2
+verifies its loaders under, the boot command its recovery loader embeds,
+where it embeds one, the volume sizes it expects and the stock images' sizes
+and hashes, the fstab and the ramdisk's own init file by name, the FIT
+configuration the recovery boots, and which volumes an upgrade writes and in
+what order. A table that is not finished stops a run before the Echo is
+touched: a patch table that is not there is a `FatalError` naming the
+device's guide, and a volume size of `0` matches nothing a loader reports.
+
 A step only one unlock has lives in that device's module, as the `DeviceStep`
 protocol says. Cannoli's are:
 
@@ -247,7 +265,7 @@ protocol says. Cannoli's are:
 | --- | --- |
 | `LoadRam` | asks for the Echo's power to be cut, listens for the bootloader, and starts an image in its RAM, where it answers as a fastboot with the unlock's `product` |
 | `Backup` | backs up slot A, slot B and `misc` to this computer, under the data directory |
-| `Upgrade` | brings a unit on firmware before 8349 up to it, after one question about the anti-rollback eFuse, and writes the bootloader only where it differs |
+| `Upgrade` | brings a unit on firmware before 8349 up to it, after one question about the anti-rollback eFuse, and writes the bootloader only where it differs; brownie's plan has none |
 | `Repack` | builds the rooted system image on this computer, from the stock one, what firebreak downloaded and the layers it was given |
 
 The standard steps say the rest: `FastbootFlash` for slot B, through the
@@ -266,8 +284,11 @@ trust.
 The table asks the questions the route needs: before the first write, about
 the eFuse, and about the bootloader. The state `stale-twrp`, a TWRP on a
 unit whose protected volumes are not 8349's, runs `Upgrade`; after it the
-Echo is an ordinary `unlocked-twrp`. A rooted Echo on its way back to stock
-is started in its loader again, since nothing in Fire OS selects slot B.
+Echo is an ordinary `unlocked-twrp`. Both are Cannoli's alone: its table
+lists the volumes an upgrade writes, and brownie's lists none, so a brownie
+is never `stale-twrp` and is asked neither question. A rooted Echo on its way
+back to stock is started in its loader again, since nothing in Fire OS
+selects slot B.
 
 ## The steps
 

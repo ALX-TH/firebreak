@@ -29,7 +29,11 @@ def test_builds_lists_every_build_with_its_fire_os_version() -> None:
         check=True,
         text=True,
     ).stdout
-    listed = re.findall(r"^  (\S+) +Fire OS (\S+)$", output, flags=re.MULTILINE)
+    listed = re.findall(
+        r"^  (\S+) +Fire OS (\S+)(?:, not yet verified on hardware)?$",
+        output,
+        flags=re.MULTILINE,
+    )
     assert sorted(build for build, _ in listed) == sorted(
         build for builds in BUILDS.values() for build in builds
     )
@@ -126,7 +130,7 @@ def test_survey_takes_options_before_it(*, tmp_path: pathlib.Path) -> None:
         ),
         (
             ["unlock", "--overlay", "anywhere.zip"],
-            "--overlay goes with --device cannoli and unlock",
+            "--overlay goes with --device brownie or cannoli, and unlock",
         ),
         # stock takes no layer: its parser knows no --overlay at all
         (

@@ -5,12 +5,17 @@ import hashlib
 import json
 import lzma
 import pathlib
+import re
 import struct
 import zlib
+from typing import TYPE_CHECKING
 
 from firebreak.mediatek import fit
 from firebreak.ubi import require
 from firebreak.ui import FatalError
+
+if TYPE_CHECKING:
+    from firebreak.plugin import Nand
 
 ASSETS = pathlib.Path(__file__).resolve().parent / "assets" / "cannoli"
 BOOT_LIMIT = 0xD0B000
@@ -31,7 +36,9 @@ KEY = (
 )
 LOAD = b"ubi read 41000000 boot_b cb6000;"
 MAX_NAME = 4096
+PRODUCT = "cannoli"
 RAMDISK = "/images/ramdisk-1"
+RAMDISK_RC = "init.recovery.mt8519.rc"
 RECIPES = {
     "access": "access",
     "select-a": "select-a",
@@ -41,29 +48,43 @@ RECIPES = {
 }
 RECOVERY = b"cannoli-pvt-aluminum-recovery\0"
 REQUIRED = frozenset({
-    "init.recovery.mt8519.rc",
     "init.recovery.usb.rc",
     "prop.default",
     "sbin/libminuitwrp.so",
     "sbin/permissive.sh",
 })
+SIZE = re.compile(rb"[0-9a-f]{6};$")
 
 
-def loaders(uboot: bytes, recovery: int) -> dict[str, bytes]:
+def loaders(  # ruff: ignore[too-many-locals]
+    uboot: bytes, recovery: int, nand: Nand | None = None
+) -> dict[str, bytes]:
+    assets, key, load, product = (
+        (nand.assets, nand.key, nand.load, nand.product)
+        if nand
+        else (ASSETS, KEY, LOAD, PRODUCT)
+    )
+    title = product.title()
     try:
         stock = fit.Fit(uboot)
         original = stock.prop(fit.IMAGE, "data")
         stock.prop(fit.SIGNATURE, "hashed-nodes")
     except (ValueError, KeyError) as error:
         raise FatalError(
-            message="The stock Cannoli loader is not the FIT its patches were made for"
+            message=f"The stock {title} loader is not the FIT its patches were made for"
         ) from error
     made = {}
-    for image, name in RECIPES.items():
-        recipe = json.loads((ASSETS / (name + ".json")).read_text())
+    for image, name in (nand.recipes if nand and nand.recipes else RECIPES).items():
+        table = assets / (name + ".json")
+        require(
+            table.is_file(),
+            f"Firebreak has no {title} patches for the {image} loader yet; see"
+            f" docs/{product}.md",
+        )
+        recipe = json.loads(table.read_text())
         require(
             hashlib.sha256(original).hexdigest() == recipe["stock_payload_sha256"],
-            "The stock Cannoli loader is not the one its patches were made for",
+            f"The stock {title} loader is not the one its patches were made for",
         )
         data = bytearray(original)
         for change in recipe["changes"]:
@@ -71,30 +92,31 @@ def loaders(uboot: bytes, recovery: int) -> dict[str, bytes]:
             old, new = bytes.fromhex(change["old"]), bytes.fromhex(change["new"])
             require(
                 len(old) == len(new) and data[offset : offset + len(old)] == old,
-                "A Cannoli loader patch does not fit the stock loader: " + image,
+                f"A {title} loader patch does not fit the stock loader: {image}",
             )
             data[offset : offset + len(new)] = new
         require(
             hashlib.sha256(data).hexdigest() == recipe["patched_payload_sha256"],
-            "A patched Cannoli loader differs from the validated one: " + image,
+            f"A patched {title} loader differs from the validated one: {image}",
         )
-        if name == "recovery-b":
-            command = f"ubi read 41000000 boot_b {recovery:06x};".encode()
-            require(
-                data.count(LOAD) == 1 and len(command) == len(LOAD),
-                "The recovery loader's boot command differs",
-            )
-            data = data.replace(LOAD, command)
+        # A recovery loader may embed the command that boots the recovery, with a
+        # size to fill in, as Cannoli's does; one started in the RAM, as Brownie's
+        # is, embeds nothing, and its `load` is empty.
+        if name == "recovery-b" and load:
+            require(SIZE.search(load), "The recovery loader's boot command differs")
+            command = load[:-7] + f"{recovery:06x};".encode()
+            require(data.count(load) == 1, "The recovery loader's boot command differs")
+            data = data.replace(load, command)
         try:
-            built = shadow(stock, bytes(data))
+            built = shadow(stock, bytes(data), key, title)
         except KeyError as error:
             raise FatalError(
-                message="The stock Cannoli loader is not the FIT its patches were"
+                message=f"The stock {title} loader is not the FIT its patches were"
                 " made for"
             ) from error
         require(
             len(built) <= recipe["image_size"],
-            "A Cannoli loader exceeds its image: " + image,
+            f"A {title} loader exceeds its image: {image}",
         )
         made[image] = built.ljust(
             recipe["image_size"], b"\xff" if name == "root-a" else b"\0"
@@ -152,13 +174,27 @@ def rebuild(image: fit.Fit, edits: list[tuple[int, int, bytes]]) -> bytes:
     return bytes(header) + structure + image.data[image.st : image.total]
 
 
-def recovery(  # ruff: ignore[complex-structure, too-many-branches]
-    boot: bytes, ramdisk: bytes, graphics: bytes
+def recovery(  # ruff: ignore[complex-structure,too-many-branches,too-many-locals]
+    boot: bytes, ramdisk: bytes, graphics: bytes, nand: Nand | None = None
 ) -> bytes:
+    assets, boot_limit, product, ramdisk_rc, recovery_config = (
+        (
+            nand.assets,
+            nand.boot_limit,
+            nand.product,
+            nand.ramdisk_rc,
+            nand.recovery_config,
+        )
+        if nand
+        else (ASSETS, BOOT_LIMIT, PRODUCT, RAMDISK_RC, RECOVERY)
+    )
+    title = product.title()
     try:
         stock = fit.Fit(boot)
     except (ValueError, struct.error) as error:
-        raise FatalError(message="The stock boot image is not a FIT") from error
+        raise FatalError(
+            message=f"The stock {title} boot image is not a FIT"
+        ) from error
     require(
         HEADLESS in graphics, "The recovery graphics library is not the headless build"
     )
@@ -171,7 +207,8 @@ def recovery(  # ruff: ignore[complex-structure, too-many-branches]
     entries = read_cpio(unpacked)
     headers = {name: header for name, header, _ in entries}
     require(
-        REQUIRED.issubset(headers), "The recovery ramdisk is not one this route packs"
+        REQUIRED.issubset(headers) and ramdisk_rc in headers,
+        "The recovery ramdisk is not one this route packs",
     )
     changed = []
     for name, header, original in entries:
@@ -179,33 +216,42 @@ def recovery(  # ruff: ignore[complex-structure, too-many-branches]
             continue
         data = original
         if name == "init.recovery.usb.rc":
-            data = (ASSETS / "usb.rc").read_bytes()
-        elif name == "init.recovery.mt8519.rc":
+            data = (assets / "usb.rc").read_bytes()
+        elif name == ramdisk_rc:
             data = b"\n"
         elif name == "prop.default":
             data += b"\nro.adb.secure=0\nro.twrp.headless=1\n"
         elif name == "sbin/libminuitwrp.so":
             data = graphics
         elif name == "TRAILER!!!":
-            changed.append((
-                "sbin/cannoli-usb-bind.sh",
-                headers["sbin/permissive.sh"],
-                (ASSETS / "bind.sh").read_bytes(),
-            ))
+            # What the USB init file starts, each with the header of the ramdisk's own
+            # script: the bind, and the light ring of an Echo that has a script for it.
+            scripts = [("usb-bind", "bind.sh")]
+            if (assets / "leds.sh").is_file():
+                scripts.append(("leds", "leds.sh"))
+            for script, asset in scripts:
+                changed.append((
+                    f"sbin/{product}-{script}.sh",
+                    headers["sbin/permissive.sh"],
+                    (assets / asset).read_bytes(),
+                ))
         changed.append((name, header, data))
-    compressed = lzma.compress(write_cpio(changed), format=lzma.FORMAT_ALONE, preset=9)
     edits = []
     try:
+        packed = write_cpio(changed)
+        compressed = lzma.compress(packed, format=lzma.FORMAT_ALONE, preset=9)
         for node, prop, value in [
+            (RAMDISK, "compression", b"none\0"),
             (RAMDISK, "data", compressed),
             (RAMDISK + "/hash-1", "value", hashlib.sha256(compressed).digest()),
-            ("/configurations", "default", RECOVERY),
+            ("/configurations", "default", recovery_config),
         ]:
             replacement, (start, end) = stock.prop_replace(node, prop, value)
             edits.append((start, end, replacement))
     except KeyError as error:
         raise FatalError(
-            message="The stock boot image is not laid out as the one this route packs"
+            message=f"The stock {title} boot image is not laid out as the one this"
+            " route packs"
         ) from error
     built = rebuild(stock, edits)
     built += b"\0" * (-len(built) % 4096)
@@ -216,11 +262,16 @@ def recovery(  # ruff: ignore[complex-structure, too-many-branches]
                 stock.signed_stream(node) == final.signed_stream(node),
                 "Packing changed the stock boot image's signature",
             )
-    require(len(built) <= BOOT_LIMIT, "The recovery image exceeds its volume")
+    require(len(built) <= boot_limit, "The recovery image exceeds its volume")
     return built
 
 
-def shadow(stock: fit.Fit, payload: bytes) -> bytes:
+def shadow(
+    stock: fit.Fit,
+    payload: bytes,
+    key: tuple[int, int] = KEY,
+    title: str = PRODUCT.title(),
+) -> bytes:
     start, end = stock.nodes[fit.IMAGE]
     selected = bytearray(stock.block[start:end])
     for node, prop, value in [
@@ -247,8 +298,8 @@ def shadow(stock: fit.Fit, payload: bytes) -> bytes:
     final = fit.Fit(output)
     require(
         final.signed_stream(fit.SIGNATURE) == stock.signed_stream(fit.SIGNATURE)
-        and fit.verifies(final, KEY),
-        "Resealing changed the Cannoli loader's signature",
+        and fit.verifies(final, key),
+        f"Resealing changed the {title} loader's signature",
     )
     require(
         final.prop(fit.IMAGE, "data") == payload

@@ -99,10 +99,11 @@ Rortiz2 takes support for that work.
   https://ko-fi.com/r0rt1z2
   https://github.com/sponsors/R0rt1z2
 AntiEngineer helped find the pins and bring up UART on a Dot.
-Gamer92000's recovery tree builds Cannoli's recovery, its adb daemon, the
-UBI helper and the tool that patches its SELinux policy, from AOSP, TWRP and
-Magisk.
+Gamer92000's recovery trees build the recoveries of Cannoli and of Brownie,
+the Echo Dot (4th Generation), and Cannoli's adb daemon, the UBI helper and
+the tool that patches its SELinux policy, from AOSP, TWRP and Magisk.
   https://github.com/Gamer92000/twrp_device_amazon_cannoli
+  https://github.com/Gamer92000/twrp_device_amazon_brownie
 topjohnwu wrote Magisk, which roots Fire OS 5.
   https://github.com/topjohnwu/Magisk
 Andy Goetz described how to short the eMMC bus at the passives beside R60.
@@ -118,17 +119,25 @@ FACTORY_RESETS = {
     for name, target in targets.items()
     if isinstance(target.installs, FireOs6) and target.unlock
 }
-NOT_TESTED = (
-    "kept by its author, not by firebreak's maintainer, who has not tested it."
-    " It needs a soldered USB connection, and its rooted Fire OS and its TWRP"
-    " take adb from any computer, with no key. See docs/cannoli.md."
-)
 NO_WAIT = "--no-wait"
 NS_VERSION = re.compile(pattern=r"-NS(\d{4})(\d*)_")
 REPORT = "report"
 RESTORE = "restore"
 SURVEY = "survey"
 UNLOCK = "unlock"
+UNTESTED = {
+    "brownie": (
+        "kept by its author, not by firebreak's maintainer, who has not tested it."
+        " It has run on one Echo. It needs a soldered USB connection, one of whose"
+        " pads carries 12 V, and its rooted Fire OS and its TWRP take adb from any"
+        " computer, with no key. See docs/brownie.md."
+    ),
+    "cannoli": (
+        "kept by its author, not by firebreak's maintainer, who has not tested it."
+        " It needs a soldered USB connection, and its rooted Fire OS and its TWRP"
+        " take adb from any computer, with no key. See docs/cannoli.md."
+    ),
+}
 WRITE_TEST = "write-test"
 
 
@@ -322,8 +331,8 @@ other commands:
                 action="append",
                 default=[],
                 help="a layer to bake into the rooted system image, as a port ships"
-                " beside its update bundle (with --device cannoli); may be given"
-                " more than once",
+                " beside its update bundle (with --device cannoli or brownie); may"
+                " be given more than once",
                 metavar="LAYER",
                 type=pathlib.Path,
             )
@@ -554,16 +563,20 @@ def loader_rules(parser: argparse.ArgumentParser, options: argparse.Namespace) -
         ):
             parser.error("Bundle options require --device laser")
         if given:
-            parser.error("--overlay goes with --device cannoli and unlock")
+            parser.error(
+                "--overlay goes with --device"
+                f" {' or '.join(sorted(each.name for each in LOADER_UNLOCKS))}, and"
+                " unlock"
+            )
         return False
     if options.command == SHORT:
         parser.error(
             f"the {device.title} is not shorted: its unlock starts in its"
-            " bootloader's USB loader. See docs/cannoli.md"
+            f" bootloader's USB loader. See docs/{device.name}.md"
         )
     if options.command not in {STOCK, UNLOCK}:
         parser.error(
-            f"{options.device} takes unlock and stock only; see docs/cannoli.md"
+            f"{options.device} takes unlock and stock only; see docs/{device.name}.md"
         )
     for path in given:  # read now, before anything is written anywhere
         try:
@@ -650,8 +663,8 @@ def option_parents(*, hidden: bool = False) -> dict[str, argparse.ArgumentParser
         choices=DEVICES,
         help=argparse.SUPPRESS
         if hidden
-        else "choose the Echo Dot (5th Generation) or Laser for their"
-        " own routes, or a device for short. "
+        else "choose the Echo Dot (4th or 5th Generation) or Laser for"
+        " their own routes, or a device for short. "
         "Other commands identify the connected Echo. One of: " + ", ".join(DEVICES),
     )
     return made
@@ -816,8 +829,8 @@ def target_help() -> str:
             lines.extend(
                 "  " + line for line in listed(label=label, summary=target.summary)
             )
-        if device in LOADER_UNLOCKS:
-            lines.extend(listed(label=COMMUNITY, summary=NOT_TESTED))
+        if device.name in UNTESTED:
+            lines.extend(listed(label=COMMUNITY, summary=UNTESTED[device.name]))
     lines.extend([
         "",
         "commands for the Amazon Echo (4th Generation), Laser 8349:",

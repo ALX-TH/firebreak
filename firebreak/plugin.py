@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 from firebreak.states import State
 
 if TYPE_CHECKING:
+    import pathlib
     from collections.abc import Callable
 
     from firebreak.cache import Download
@@ -136,6 +137,36 @@ class Layout(Protocol):
     def describes(self, *, raw: bytes) -> bool: ...
 
     def revert(self, *, raw: bytes) -> tuple[bytes, tuple[Action, ...]]: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Nand:
+    """What the UBI route needs of one NAND Echo, besides its device and unlock."""
+
+    assets: pathlib.Path
+    boot_limit: int
+    bootloader: tuple[str, ...]
+    bootloader_ask: str
+    efuse_ask: str
+    fstab: str
+    images: dict[str, str]
+    key: tuple[int, int]
+    limits: dict[str, int]
+    load: bytes
+    made: pathlib.Path
+    order: tuple[str, ...]
+    parts: pathlib.Path
+    prerequisites: dict[str, tuple[int, str]]
+    product: str
+    ramdisk_rc: str
+    recovery_config: bytes
+    stock: dict[str, tuple[int, str]]
+    system_limit: int
+    # The loader images this Echo's route makes, each by the patch table of its own
+    # under `assets`. None is Cannoli's five, whose recovery loader is written to
+    # uboot_b; an Echo whose route starts its recovery loader in the RAM, as
+    # Brownie's does, names four.
+    recipes: dict[str, str] | None = None
 
 
 @dataclasses.dataclass(frozen=True)

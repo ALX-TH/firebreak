@@ -37,7 +37,12 @@ def recipes(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.
     return tmp_path
 
 
-def boot_image(hashed: bytes = SIGNED, *, hash_value: bool = True) -> bytes:
+def boot_image(
+    hashed: bytes = SIGNED,
+    *,
+    compression: bytes | None = b"none",
+    hash_value: bool = True,
+) -> bytes:
     tree = FitTree()
     tree.begin("")
     tree.begin("images")
@@ -46,6 +51,8 @@ def boot_image(hashed: bytes = SIGNED, *, hash_value: bool = True) -> bytes:
     tree.end()
     tree.begin("ramdisk-1")
     tree.prop("data", b"the stock ramdisk")
+    if compression is not None:
+        tree.prop("compression", compression + b"\0")
     if hash_value:
         tree.begin("hash-1")
         tree.prop("algo", b"sha256\0")
@@ -245,6 +252,23 @@ def test_read_cpio_names_what_is_wrong_with_an_archive(blob: bytes, said: str) -
         cannoli_build.read_cpio(blob)
 
 
+@pytest.mark.parametrize("declared", [b"gzip", b"lzma"])
+def test_recovery_packs_lzma_under_a_none_label_whatever_the_stock_image_declared(
+    declared: bytes,
+) -> None:
+    built = cannoli_build.recovery(
+        boot_image(compression=declared),
+        ramdisk(),
+        b"ELF headless memory graphics",
+    )
+    final = fit.Fit(built)
+    assert final.prop(cannoli_build.RAMDISK, "compression") == b"none\0"
+    assert final.prop(cannoli_build.RAMDISK, "data")[:3] == b"\x5d\0\0"
+    assert final.signed_stream(fit.SIGNATURE) == fit.Fit(
+        boot_image(compression=declared)
+    ).signed_stream(fit.SIGNATURE)
+
+
 def test_recovery_packs_the_ramdisk_into_the_stock_boot_image() -> None:
     graphics = b"ELF" + b"headless memory graphics" + b" backend"
     built = cannoli_build.recovery(boot_image(), ramdisk(), graphics)
@@ -253,6 +277,7 @@ def test_recovery_packs_the_ramdisk_into_the_stock_boot_image() -> None:
     final = fit.Fit(built)
     assert final.prop(fit.IMAGE, "data") == b"the stock kernel"
     assert final.prop("/configurations", "default") == cannoli_build.RECOVERY
+    assert final.prop(cannoli_build.RAMDISK, "compression") == b"none\0"
     stock = fit.Fit(boot_image())
     assert final.signed_stream(fit.SIGNATURE) == stock.signed_stream(fit.SIGNATURE)
     assert fit.verifies(final, FIT_KEY)
@@ -302,6 +327,7 @@ def test_recovery_packs_the_ramdisk_into_the_stock_boot_image() -> None:
         ("cpio", "cpio archive"),
         ("boot", "not a FIT"),
         ("hash", "not laid out"),
+        ("no-compression-named", "not laid out"),
         ("signature", "Packing changed the stock boot image's signature"),
     ],
 )
@@ -319,6 +345,8 @@ def test_recovery_refuses_what_it_cannot_pack(problem: str, said: str) -> None:
         boot = b"garbage"
     elif problem == "hash":
         boot = boot_image(hash_value=False)
+    elif problem == "no-compression-named":
+        boot = boot_image(compression=None)
     else:
         boot = boot_image(b"/images/ramdisk-1\0/images/ramdisk-1/hash-1\0")
     with pytest.raises(FatalError, match=said):
