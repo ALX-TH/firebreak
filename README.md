@@ -6,8 +6,10 @@ Run it again with another target to move the device. A stopped run picks up
 where it left off. It also roots an Echo Dot (5th Generation), Cannoli on
 NS6575/build 8349, with nothing to build, and an Amazon Echo (4th
 Generation), Laser on the same build; see [the Cannoli guide](docs/cannoli.md)
-and [the Laser guide](docs/laser.md). Both are community supported: kept by
-their author, not tested by firebreak's maintainer, and reached over USB
+and [the Laser guide](docs/laser.md). The same route is declared for an Echo
+Dot (4th Generation), Brownie; see the
+[Brownie guide](docs/brownie.md). All three are community supported: kept
+by their author, not tested by firebreak's maintainer, and reached over USB
 wires soldered to test pads.
 
 > [!NOTE]
@@ -177,6 +179,23 @@ commands for the Echo Dot (2nd Generation):
     fireos5
         rooted Fire OS 5.5.5.4 on amonet v1.1.0, with TWRP 3.7.0_9-bboe2.
 
+commands for the Echo Dot (4th Generation):
+  stock [BUILD]
+      Amazon's Fire OS 8349 put back on both slots, TWRP gone, keeping
+      userdata, as Cannoli's route does; needs the soldered USB
+      connection.
+  unlock [TARGET], where TARGET is one of:
+    fireos6, the default
+        root adb on Fire OS 6 8349, keeping the Echo's setup, with TWRP in
+        slot B; firebreak makes the rooted system image itself, as it does
+        for Cannoli.
+  community supported
+      kept by its author, not by firebreak's maintainer, who has not
+      tested it. It has run on one Echo. It needs a soldered USB
+      connection, one of whose pads carries 12 V, and its rooted Fire OS
+      and its TWRP take adb from any computer, with no key. See
+      docs/brownie.md.
+
 commands for the Echo Dot (5th Generation):
   stock [BUILD]
       Amazon's Fire OS 8349 put back on both slots, TWRP gone, keeping
@@ -306,7 +325,8 @@ OS 5 that lets in the computer's key.
 
 On the Echo Dot (5th Generation), Cannoli, there is no key to keep: its
 rooted Fire OS and its TWRP take adb from any computer, and the same wires
-that reach its bootloader are the way back in.
+that reach its bootloader are the way back in. The Echo Dot (4th Generation),
+Brownie, works the same way.
 
 ## Documentation
 
@@ -348,9 +368,12 @@ firebreak automates work that other people did first.
   [Ko-fi](https://ko-fi.com/r0rt1z2) and
   [GitHub Sponsors](https://github.com/sponsors/R0rt1z2).
 - AntiEngineer helped find the pins and bring up UART on a Dot.
-- Cannoli's recovery, its adb daemon, the UBI helper and the tool that patches
-  its SELinux policy are built from AOSP, TWRP and Magisk by
-  [Gamer92000's recovery tree](https://github.com/Gamer92000/twrp_device_amazon_cannoli).
+- Gamer92000's recovery trees build the recoveries of Cannoli, the Echo Dot
+  (5th Generation), and of Brownie, the Echo Dot (4th Generation), and
+  Cannoli's adb daemon, the UBI helper and the tool that patches its SELinux
+  policy, from AOSP, TWRP and Magisk:
+  [Cannoli's](https://github.com/Gamer92000/twrp_device_amazon_cannoli) and
+  [Brownie's](https://github.com/Gamer92000/twrp_device_amazon_brownie).
 - [topjohnwu](https://github.com/topjohnwu/Magisk) wrote Magisk, which roots
   Fire OS 5.
 - [Andy Goetz](https://andygoetz.org/blog/2022/05/echo-dot-v2-dumping-emmc/)

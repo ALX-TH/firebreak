@@ -19,6 +19,7 @@ A_VOLUMES = ("system_a", "boot_a", "uboot_a")
 B_VOLUMES = ("boot_b", "uboot_b")
 BACKUP_VOLUMES = (*A_VOLUMES, *B_VOLUMES, "misc")
 ERRORS = "/tmp/firebreak-stderr"  # ruff: ignore[hardcoded-temp-file]
+FAILED = "ADB operation failed; inspect the device before retrying"
 MAX_VOLUME = 512 * 1024 * 1024
 MOUNT = "/mnt/firebreak"
 REMOTE_HELPER = "/tmp/firebreak-ubivol"  # ruff: ignore[hardcoded-temp-file]
@@ -27,13 +28,15 @@ REMOTE_RAW = "/tmp/firebreak-raw"  # ruff: ignore[hardcoded-temp-file]
 
 
 class Recovery:
-    def __init__(self, serial: str | None) -> None:
+    def __init__(self, serial: str | None, *, product: str = "cannoli") -> None:
         require(
             serial is None or bool(re.fullmatch(r"[A-Za-z0-9_-]{4,64}", serial)),
             "Use the Echo's USB serial",
         )
         self.serial = serial
         self.adb = ["adb", *(["-s", serial] if serial else [])]
+        self.product = product
+        self.title = product.title()
 
     def backup(
         self, directory: pathlib.Path, volumes: dict[str, Volume], bundle: str
@@ -41,7 +44,7 @@ class Recovery:
         manifest_path = directory / "backup.json"
         if manifest_path.exists():
             say(text="Validating the existing backup before resuming")
-            return load_backup(directory, self.serial, bundle)
+            return load_backup(directory, self.serial, bundle, self.product)
         require(
             not directory.exists() or not any(directory.iterdir()),
             "Use a new backup directory; incomplete backup exists",
@@ -51,7 +54,7 @@ class Recovery:
         report = {
             "bundle": bundle,
             "format": 1,
-            "product": "cannoli",
+            "product": self.product,
             "serial": self.serial or "",
             "volumes": {},
         }
@@ -95,11 +98,11 @@ class Recovery:
     def check(self) -> None:
         require(
             self.command("get-state").strip() == b"recovery",
-            "Boot Cannoli slot B TWRP first",
+            f"Boot {self.title} slot B TWRP first",
         )
         require(
-            self.shell("getprop ro.product.device") == "cannoli",
-            "Recovery is not Cannoli",
+            self.shell("getprop ro.product.device") == self.product,
+            f"Recovery is not {self.title}",
         )
         require(self.shell("id -u") == "0", "Recovery ADB is not root")
         require(
@@ -108,7 +111,7 @@ class Recovery:
         )
         require(
             self.shell("getprop ro.twrp.version") == "3.7.0_9-0",
-            "Unexpected Cannoli TWRP version",
+            f"Unexpected {self.title} TWRP version",
         )
 
     def command(self, *arguments: str, timeout: int = 180) -> bytes:
@@ -120,10 +123,7 @@ class Recovery:
                 timeout=timeout,
             )
         except (subprocess.SubprocessError, OSError) as error:
-            raise FatalError(
-                message="Cannoli ADB operation failed; "
-                "inspect the device before retrying"
-            ) from error
+            raise FatalError(message=f"{self.title} {FAILED}") from error
         return result.stdout
 
     def push(self, path: pathlib.Path, remote: str) -> None:
@@ -273,7 +273,7 @@ class Recovery:
             )
         require(
             set(BACKUP_VOLUMES).issubset(volumes),
-            "Required Cannoli volumes are missing",
+            f"Required {self.title} volumes are missing",
         )
         return volumes
 
@@ -334,7 +334,10 @@ def digest(path: pathlib.Path) -> str:
 
 
 def load_backup(
-    directory: pathlib.Path, serial: str | None, bundle: str | None = None
+    directory: pathlib.Path,
+    serial: str | None,
+    bundle: str | None = None,
+    product: str = "cannoli",
 ) -> dict:
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         require(
@@ -344,7 +347,7 @@ def load_backup(
         report = json.loads((directory / "backup.json").read_text())
         require(
             report["format"] == 1
-            and report["product"] == "cannoli"
+            and report["product"] == product
             and (serial is None or report["serial"] in {serial, ""}),
             "Backup belongs to a different device",
         )
@@ -367,7 +370,9 @@ def load_backup(
                 "Backup checksum or size mismatch",
             )
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise FatalError(message="Invalid or incomplete Cannoli backup") from error
+        raise FatalError(
+            message=f"Invalid or incomplete {product.title()} backup"
+        ) from error
     return report
 
 

@@ -182,7 +182,7 @@ def rig(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Echo, 
     asked: list[str] = []
     monkeypatch.setattr(cannoli, "asked", asked, raising=False)
     monkeypatch.setattr(cannoli, "confirm", lambda *, what, **_: asked.append(what))
-    monkeypatch.setattr(cannoli, "Recovery", lambda _serial=None: echo)
+    monkeypatch.setattr(cannoli, "Recovery", lambda _serial=None, **_: echo)
     monkeypatch.setattr(cannoli, "Transport", lambda _recovery: loader)
     monkeypatch.setattr(cannoli, "usb_serial", lambda: SERIAL)
     monkeypatch.setattr(cannoli, "in_fastboot", lambda: False)
@@ -849,6 +849,7 @@ def test_the_root_stage_backs_up_repacks_writes_slot_a_and_selects_it(
     assert repacked == [
         {
             "daemon": tmp_path / "adbd" / "adbd",
+            "nand": cannoli.nand(),
             "overlays": (),
             "recovery": echo,
             "stock": cannoli.PARTS / "system.img",

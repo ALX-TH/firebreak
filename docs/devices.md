@@ -9,11 +9,14 @@ an unlock and no target, so no route reaches it, and that unlock has never run.
 cannoli declares an unlock, `bl2-cannoli-v1.0.0`, that starts in its
 bootloader's USB loader, with a `stock` target and a `fireos6` target; the
 [cannoli guide](cannoli.md) covers both, and none of it has run on an Echo
-yet. laser has a route of its own, `unlock --device laser`, which the
-[laser guide](laser.md) covers. The other thirty-three devices here declare
+yet. brownie, the Echo Dot (4th Generation), declares the same route,
+`unlock --device brownie`; the [brownie guide](brownie.md) covers it.
+laser has a route of its own,
+`unlock --device laser`, which the
+[laser guide](laser.md) covers. The other thirty-two devices here declare
 nothing at all, and are here because their OTAs are read the same way:
 crumpet, doebrite, pascal,
-sonar, lidar, brownie, ganache, cheesecake, churro, checkers,
+sonar, lidar, ganache, cheesecake, churro, checkers,
 croissant, cupcake, octave, pablo, sapphire, kyanite, cronos, rook, bishop,
 knight, athena, theia, cypress, hoya, rhodes, sycamore, and the seven
 [Vega](#vega) devices, galileo, hypnos, baklava, macaroon, electra, madeleine
@@ -985,8 +988,14 @@ read as biscuit's are.
 The Echo Dot (4th Generation) of 2020, model `AEOBN`. Read on 2026-11-23, and on
 2026-11-26 for 8888, from all 6 OTAs ftvdb lists: Fire OS 6 6562, 8149, 8338,
 8344, 8349 and 8888. ftvdb has no other brownie OTA, and none is Fire OS 5. No
-kit here unlocks it, and no route reaches it. Its OTAs name themselves
-`brownie_mt8512_nand`, so the SoC is an MT8512 and the flash is NAND.
+kit here unlocks it; `unlock --device brownie` declares cannoli's route for
+it. Its OTAs name themselves `brownie_mt8512_nand`, so
+the SoC is an MT8512 and the flash is NAND.
+
+Its firmware lives in NAND UBI volumes, as cannoli's does, so it takes
+cannoli's route rather than any of this repository's eMMC ones.
+[brownie.md](brownie.md) is its guide: what was read from its images and off
+the Echo, and what has run on one.
 
 ### Builds
 
@@ -1003,7 +1012,18 @@ kit here unlocks it, and no route reaches it. Its OTAs name themselves
   in the 4 bytes that hold the destination block. So one hash covers all four.
 - One `uboot` and one TEE ship across all 6 builds, and one set of `brhgptlk`
   copies, so only `boot` and `/system` change. `/system` is 124944384 bytes in
-  every build.
+  every build. So the route declared for brownie has no firmware upgrade and
+  writes no bootloader.
+- **Its boot volumes hold 50 erase blocks each.** The 8349 `uboot` carries a
+  `resize_boot_volume` of Amazon's own, which calls U-Boot's
+  `ubi_resize_volume` on `boot_a` and on `boot_b` with 50 at every boot, and
+  attaches UBI as `ubi.mtd=ubi0,4096,20,0`: 4 KiB pages, so 8 KiB of each
+  block is under UBI's headers and 253952 bytes are data. That is
+  12697600 bytes a volume, where the stock `boot` image is 11161600. Read
+  from the U-Boot's code first; an Echo's access loader, started by
+  firebreak's own upload, reported `0xc1c000` for both volumes. The same
+  arithmetic on cannoli's `ubi.mtd=ubi0,1024,20,0` and its 106-block volume
+  gives the 13676544 its units do report.
 - `reserve_0`, `reserve_1` and `reserve_2` are 4096 bytes of zeros, one hash
   across every build of every device here that names them. They are padding,
   not data.
@@ -1023,7 +1043,10 @@ read as biscuit's are.
 
 - Every brownie OTA is an A/B payload OTA, so every hash is the one in its
   `payload.bin` manifest, and none carries the erased-block caveat.
-- Nothing here has looked inside a brownie, and none has been seen here.
+- Firebreak's own upload started three of Brownie's loaders in an Echo, one
+  after another: `access`, `select-a` and `select-b` all gave `0xc1c000` for
+  each boot volume. [brownie.md](brownie.md#what-the-echo-showed) has what
+  it showed.
 
 ## ganache
 

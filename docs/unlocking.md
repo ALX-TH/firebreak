@@ -3792,6 +3792,162 @@ libusb itself is never bundled: it is a native library, so a run without it
 fails on pyusb's own `NoBackendError`, which `firebreak/mediatek/libusb.py`
 turns into a message naming `brew install libusb`.
 
+### Brownie
+
+Brownie, the Echo Dot (4th Generation), is Cannoli's route declared for a
+second NAND Echo: `unlock --device brownie` and `stock --device brownie`,
+rooted stock Fire OS in slot A and headless TWRP in slot B.
+[The Brownie guide](brownie.md) gives the commands, and
+[what has run on an Echo](brownie.md#what-has-run-on-an-echo). Every stage
+of the route has run on one Echo, a stage at a time and with scripts
+outside the command: first firebreak's own upload started `access` and the
+slot loaders, each answering as the route expects; next the Echo started
+`recovery-b` from the RAM, stock U-Boot booted TWRP from slot B, it passed
+`Recovery.check()`, and the backup read slot A, slot B and `misc` off it.
+Its recovery fits the Echo, 12324864 bytes from a ramdisk its tree made.
+Of what comes after the backup, the
+steps that write nothing ran from that TWRP: the policy tool and the UBI
+helper ran there, the rooted 8349 image was built, and the Echo's kernel
+read its changed files back. The same TWRP then took the rest of the
+route, through `stage_root`: slot A was backed up, written and read back,
+and the Echo booted rooted Fire OS, 8349 on an Echo that was on 8149, with
+root adb, SELinux enforcing and no updater running. The command itself has
+run since, from that Echo's TWRP and with a layer: its second half. Then
+`stock` put that Echo back to stock 8349, and the whole command rooted it
+again from stock with a layer. Only the recovery's download has not run
+([the guide](brownie.md#what-has-run-on-an-echo)).
+
+**One route, a table for each Echo.** What the route needs of one NAND Echo
+is one frozen `Nand` (`firebreak/plugin.py`); `cannoli.nand()` returns the
+table of the device a run is aimed at, and Cannoli's own tables stay where
+they were. [The plugins doc](plugins.md#an-unlock-that-starts-in-a-usb-loader)
+says what a table holds. What a missing entry does was settled field by
+field, so that a run always stops before the Echo is touched: no patch table
+is a `FatalError` that names the guide, a recovery that cannot be fetched is
+a download that fails, and a volume size of `0` matches nothing a loader
+reports. Brownie's names both of slot B's as the Echo's loader reported
+them, and a run stops where another Echo differs.
+
+**Read from the 8349 OTA, not carried over.** The OTA is pinned by SHA-256,
+and its twelve images match their manifest and the partition table. BL2
+verifies the U-Boot and the TEE under another key than Cannoli's, in a key
+store at another offset, `0x37d58` and not `0x394d8`, so the key belongs to
+the Echo: it is `Nand.key`, and `cannoli_build.shadow` reseals under the one
+it is given. The U-Boot FIT has the same nodes signed the same way, so the
+resealing that [CVE-2026-46728][cannoli-cve] allows applies to it as well.
+The seven files the root edits are where Cannoli has them, with the same
+lines, save that the fstab is `fstab.mt8512`: `edited` takes that name from
+the table. All six builds ship one bootloader, one U-Boot and one TEE, so the
+plan has no `Upgrade` and the route no `stale-twrp`. A stock boot image is
+signed over its kernel and its fourteen device trees, and over no ramdisk.
+
+**The recovery ramdisk is packed lzma and labelled `none`.** Stock labels
+its own ramdisk `gzip`, and gzips it; Cannoli's stock labels its own `none`.
+firebreak now packs every recovery ramdisk with lzma, whatever the stock
+image labels, and writes `none` in its place. U-Boot's `bootm` decompresses
+the kernel image alone: 2019.04's `bootm.c` calls `bootm_decomp_image` for
+the OS image and for nothing else, and reads a ramdisk's `compression` only
+to print it. The kernel's initramfs unpacker tells the format by its first
+bytes, and both stock kernels, 4.9.77 and 5.4.86, carry the same set of
+unpackers. The label lies outside the signatures, so the packer's check that
+the signed stream did not move holds. Cannoli's image is byte for byte what
+it was before this.
+
+**The port needs no mode written.** Stock's own recovery ramdisk sets
+`/sys/devices/platform/mt_usb/cmode` to `2`, its charger-detection mode, and
+writes `1` to it once the build is debuggable; the init files of its system
+image do the same. Brownie's kernel has no such device: the first TWRP to
+start on an Echo enumerated as `18d1:d001` with the gadget
+bound to `11211000.usb`, its mtu3 port, while a line that wrote `cmode`
+named a node that was not there and did nothing. That line is gone, and
+Brownie's `usb.rc` is Cannoli's but for the name and a second service, the
+light ring's; the packer still empties the ramdisk's device init file,
+where the tree keeps stock's writes.
+
+**The light ring says TWRP is up.** The Echo's ring is twelve RGB LEDs
+behind an LP5036, each with the kernel's `boot-anim` as its trigger, and
+nothing in recovery took them over: the first TWRP to start on one played
+the animation for as long as it ran. `usb.rc` now starts a second service
+with the bind, once adbd is ready: `leds.sh`, packed as
+`/sbin/brownie-leds.sh`, turns each trigger to `none` and fills the ring
+in TWRP's orange, and takes another look and a colour as its arguments.
+The packer adds it beside the bind script where a device's assets hold
+`leds.sh`, as Brownie's do and Cannoli's do not, so Cannoli's image is as
+it was. Init starts it with its output on `/dev/null` and no `TMPDIR`, so
+what it says is in `/tmp/brownie-leds.log`; adbd gives its shells a
+`TMPDIR` that recovery does not have, so by hand it says it on the shell
+and logs nothing. With the script in the recovery makes 12324864 bytes,
+still 49 blocks, alike from firebreak's packer and the tree's, and that
+image lit the ring on an Echo started with volume up held.
+
+**The boot volumes are 50 erase blocks.** Stock U-Boot keeps both at that
+size: at every boot its own `resize_boot_volume` calls `ubi_resize_volume`
+on `boot_a` and on `boot_b` with 50, which refuses only a size below what a
+static volume holds. It attaches UBI as `ubi.mtd=ubi0,4096,20,0`, so a block
+offers 253952 bytes and a volume 12697600: `BOOT_VOLUME`, which the Echo's
+access loader reported, `0xc1c000` for both volumes. The stock image,
+11161600 bytes, has to fit 50 of them, which also fixes the erase block at
+256 KiB. A ramdisk built as Cannoli's is does not: the packer makes
+14307328 bytes of it, 57 blocks. One built without nano, bash, Python and
+MTP, `charger` and keymaster's libraries makes 12324864 bytes with the
+light ring's script in, 49 blocks, and
+[the guide](brownie.md#the-recovery-must-be-smaller) has the measurements.
+
+**The rooted bootloader has a button hook.** Volume up is SoC pin 40,
+`KPROW0`, and reads 0 while it is held: the stock kernel's device tree gives
+gpio-keys' `volumeup` that pin, a GPIO input with its pull up. Stock asks
+`get_bootmode` five times in a boot, and on 8 boots slot B's recovery
+configuration by itself: `boot_partition` is set to `boot_b`, `loadcfg`
+takes the one with `-recovery`, and bootargs gets `root=/dev/ram0 rw`. So
+the hook answers 8 once the pin has read 0, and writes nothing. The first
+stage does not leave the pin ready, in either of two ways a probe read, so
+the hook sets pin 40 itself first, in five registers of the GPIO block at
+`0x10005000`: the mode, the direction, the input enable, the pull enable
+and the pull direction, as stock U-Boot's own pinctrl uses them. It waits
+ten-odd milliseconds for the pull and reads the pin at `0x10005010`, bit 8.
+Its entry is a branch from `0x1bdc` to 192 bytes at `0x151b8`, the linker's
+zero padding before the exception vectors, which no instruction, word or
+relocation of the payload names. `firebreak/assets/brownie/uboot_button.S`
+is its assembly, and where llvm is installed a test assembles it to the
+table's bytes. The Echo ran it in a loader in the RAM, volume up held: it
+answered 8, and stock's own boot mode 8 ran up to `Starting kernel ...`;
+the kernel a loader in the RAM starts does not come up on this Echo, hook or
+no hook. `root-a` with the hook was
+written to its `uboot_a` over fastboot and read back alike, and the
+Echo booted rooted Fire OS from it with volume up up, and TWRP with volume
+up held from before the power went on, `misc` and IDME as they were, and,
+restarted out of that TWRP with the button up, rooted Fire OS again.
+Cannoli's hook reads a chip over I2C and sets
+`mtk_boot`; Brownie's needs no command.
+
+**Cannoli's patch tables do not carry over by their bytes.** The longer
+regions Cannoli's patches overwrite were found in Brownie's payload byte for
+byte, at four fixed shifts, -11180, -12336, -1049 and -10039 bytes; the
+shorter sites hold addresses that moved, and the two patches that edit the
+device tree embedded in the payload edit another tree, at `0xe95e8` and of
+12381 bytes. Brownie's payload is AArch64 code as Cannoli's is, loaded at
+`0x44e00000`. All four of its tables are shipped, and `Nand.recipes` names
+them where Cannoli's five are the default. `access` and `root-a` are made of
+patches, each a checked preimage and its replacement, with the whole stock
+payload and the whole patched one pinned by SHA-256, and firebreak's own
+`shadow` reseals `access` to an image of its own, byte for byte; that is
+the image firebreak's own upload started on the Echo. `select-a` is
+Cannoli's slot hook at Brownie's addresses, found by disassembling both
+payloads, and the Echo started it and a `select-b`, each answering
+`brownie-bcb-1`. `recovery-b` is that hook twice over, a loader for the RAM:
+`bcb write` selects slot B, and `idme bootmode 3`, stock U-Boot's own
+command, is the trigger its `check_recovery_mode` consumes at the next boot,
+resetting it to 1, and booting the active slot's `-recovery` configuration,
+which carries the ramdisk. The Echo started it and came up in TWRP.
+Cannoli's own recovery loader gets there by other means, written
+to `uboot_b` and running at autoboot in place of the command `bootcmd`
+names. Brownie's first one was written to `uboot_b` too, and the Echo
+started stock from slot B instead, so nothing of this route goes into that
+volume.
+
+TeamWin, OmniROM and [minimal-manifest-twrp][cannoli-manifest] provide the
+recovery sources, as for Cannoli.
+
 ### Cannoli
 
 Cannoli stores firmware in NAND UBI volumes. It is a device plugin like the

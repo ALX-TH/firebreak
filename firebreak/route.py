@@ -52,7 +52,7 @@ from firebreak.host import adb_shell, run
 from firebreak.identify import NO_FASTBOOT_DRIVER, DriverWatch, check_target
 from firebreak.kamakiri_step import authorized, kamakiri_step
 from firebreak.mediatek.libusb import ELEVATES
-from firebreak.plugin import FireOs5, FireOs6
+from firebreak.plugin import FireOs5, FireOs6, Reboot
 from firebreak.probe import state
 from firebreak.states import State, shown
 from firebreak.stock import ends_in_fastboot, stage_restore, stock_steps
@@ -368,24 +368,31 @@ def loader_stages() -> dict[State, Stage]:
     device = ARGUMENTS.target.device
     unlock = LOADER_UNLOCKS[device]
     ubivol = unlock.files["ubivol"]
+    # The stage carries the plan out up to the Echo's first restart, as
+    # stage_loader does: six steps on Cannoli, five on Brownie, whose recovery
+    # loader is started in the RAM.
+    steps = 1 + next(
+        i for i, step in enumerate(unlock.plan) if isinstance(step, Reboot)
+    )
     to_twrp = Stage(
         needs=(unlock.source, ota_build),
         passes=INTO_TWRP,
         run=cannoli.stage_loader,
-        steps=6,
+        steps=steps,
         then=State.UNLOCKED_TWRP,
     )
     table = {
         State.LOADER: to_twrp,
         State.NONE: to_twrp,
-        State.STALE_TWRP: Stage(
+        State.STOCK_BOOTED: to_twrp,
+    }
+    if cannoli.nand().prerequisites:
+        table[State.STALE_TWRP] = Stage(
             needs=(ota_build, ubivol),
             run=cannoli.stage_upgrade,
             steps=13,
             then=State.UNLOCKED_TWRP,
-        ),
-        State.STOCK_BOOTED: to_twrp,
-    }
+        )
     if ARGUMENTS.target.unlock is None:
         return table | {
             State.UNLOCKED_BOOTED: to_twrp,

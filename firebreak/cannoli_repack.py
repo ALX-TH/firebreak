@@ -19,6 +19,8 @@ from firebreak.ui import passed, say
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from firebreak.plugin import Nand
+
 ADB_FLAG = b"if [ $(( $FOS_FLAGS_ADB_ON & $FOSFLAGS )) != 0 ]; then"
 ADB_OFF = 4
 ADB_ON = b"if true; then"
@@ -32,6 +34,7 @@ EDITED = (
     "system/etc/init/on_demand_update_engine.rc",
 )
 ENV = "LD_LIBRARY_PATH=/system/lib:/system/vendor/lib:/sbin"
+FSTAB = "fstab.mt8519"
 LINKER = (
     "if [ ! -x /system/bin/linker ]; then mkdir -p /system/bin;"
     " ln -sf /sbin/linker /system/bin/linker; fi"
@@ -84,10 +87,10 @@ def disable_updates(text: bytes) -> bytes:
 
 
 # Rewrites one stock file as the rooted system has it.
-def edited(name: str, text: bytes) -> bytes:
+def edited(name: str, text: bytes, fstab: str = FSTAB) -> bytes:
     by_name: dict[str, Callable[[bytes], bytes]] = {
         "default.prop": root_properties,
-        "fstab.mt8519": unverified,
+        fstab: unverified,
         "init.fosflags.sh": enable_adb,
         "init.mt851x_amazon.rc": disable_updates,
         "init.rc": imports_firebreak,
@@ -167,15 +170,20 @@ def push(recovery: Recovery, work: pathlib.Path, name: str, data: bytes) -> None
 # The stock image is read whole from the OTA; the files that make the difference are
 # replaced in the tree, exactly as the OS builder wrote them; and the tree is written
 # as SquashFS again, which is read back and compared before it leaves the computer.
-def repack(
+def repack(  # ruff: ignore[too-many-arguments]
     *,
     daemon: pathlib.Path,
+    nand: Nand | None = None,
     overlays: Sequence[overlay.Overlay] = (),
     recovery: Recovery,
     stock: pathlib.Path,
     tools: pathlib.Path,
 ) -> tuple[bytes, dict[str, bytes]]:
     require((tools / "magiskpolicy").is_file(), "Tool archive lacks magiskpolicy")
+    fstab, limit = (
+        (FSTAB, SYSTEM_LIMIT) if nand is None else (nand.fstab, nand.system_limit)
+    )
+    edited_files = tuple(fstab if name == FSTAB else name for name in EDITED)
     tree = squashfs.read(stock.read_bytes())
     chain = (
         ("rules", ROOT_RULES),
@@ -187,17 +195,17 @@ def repack(
     tree.put("sepolicy", patched, like="sepolicy")
     tree.put("sbin/adbd", daemon.read_bytes(), like="sbin/adbd")
     tree.put("init.firebreak.rc", ROOTED_RC, like="init.rc")
-    for name in EDITED:
-        tree.put(name, edited(name, tree.at(name).content), like=name)
+    for name in edited_files:
+        tree.put(name, edited(name, tree.at(name).content, fstab), like=name)
     for layer in overlays:
         layer.apply(tree)
     say(text="Building the rooted system image on this computer; this takes a moment")
     image = squashfs.write(tree)
     squashfs.same(tree, squashfs.read(image))
-    require(len(image) <= SYSTEM_LIMIT, "Repacked system image exceeds its UBI volume")
+    require(len(image) <= limit, "Repacked system image exceeds its UBI volume")
     passed(message=f"Rooted system image built here: {len(image)} bytes")
     written = (
-        *EDITED,
+        *edited_files,
         *WRITTEN,
         *(file.path for layer in overlays for file in layer.files),
     )

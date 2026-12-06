@@ -4,7 +4,8 @@ firebreak changes the firmware on four Echoes over USB: the Echo Dot (2nd
 Generation) (model RS03QR, codename biscuit), the Echo (2nd Generation)
 (radar), the Echo Dot (3rd Generation) (donut) and the Echo Dot (5th
 Generation) (cannoli, over its own NAND route; docs/cannoli.md is its
-guide). README.md has how to
+guide). The Echo Dot (4th Generation) (brownie) declares cannoli's route;
+docs/brownie.md is its guide. README.md has how to
 install and run it. `docs/unlocking.md` says why each step is there; read the
 section for a step **before** you touch it. Most of it was measured on
 hardware rather than reasoned out. Its sections are the general process, and

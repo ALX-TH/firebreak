@@ -56,9 +56,76 @@ This project adheres to [Semantic Versioning](https://semver.org).
   serves every unit, and the installer reads the Echo's serial from its
   RAM loader and finds the Echo over adb by it afterwards. The guide is
   `docs/laser.md`.
-
-### Changed
-
+- `unlock --device brownie` declares Cannoli's route for an Echo Dot (4th
+  Generation) on NS6575/8349, `bl2-brownie-v1.0.0`. What the route needs of
+  one NAND Echo is a table now, `Nand`,
+  one per device (`cannoli.nand()`), with Cannoli's own unchanged and its
+  recovery image byte for byte as it was. Brownie's was read from the
+  pinned 8349 OTA, whose bootloader verifies its loaders under another
+  key, and off an Echo: its slot B volume sizes, `0xc1c000` and `0xf8000`,
+  which `limits` checks on every Echo, and the board revision its recovery
+  configuration boots. Firebreak's own upload started the `access` loader
+  in it. Four loader tables are shipped, each for an
+  image started in the RAM: `access` and `root-a`, firebreak resealing
+  `access` to an image of its own; `select-a`, Cannoli's slot hook moved
+  to Brownie's addresses; and `recovery-b`, that hook twice over, which
+  selects slot B and
+  runs `idme bootmode 3`, stock U-Boot's own recovery trigger, one that
+  stock resets at the boot it takes. Nothing of the route is written to
+  `uboot_b`: the first `recovery-b`, a branch of stock U-Boot made a no-op
+  and written there, was left unrun, the Echo starting stock from slot B
+  instead. A `Nand` names its images by `recipes`, and Cannoli's five stay
+  the default. The Echo, on Fire OS 8149, started `recovery-b` and came up
+  in TWRP from slot B: it passed
+  `Recovery.check()`, slot B read back as what was written, and the backup
+  read six volumes off it. Of what comes after the backup, the steps that
+  write nothing have run from that TWRP: the policy tool and the UBI
+  helper, Cannoli's, ran there, the rooted 8349 image was built, and the
+  Echo's kernel read its ten changed files back. Slot A was then backed
+  up, written and read back through `stage_root`, and the Echo booted
+  rooted Fire OS, 8349 on an Echo that was on 8149: root adb with no key,
+  SELinux enforcing, no updater running. The command itself has run
+  since, from that Echo's TWRP and with a layer: its second half, making
+  the image with the layer in it, writing slot A and selecting it. On
+  2026-12-06 `stock` put that Echo back to Amazon's 8349, and the whole
+  command then rooted it again from stock with a layer. The recovery's
+  download has not run: Brownie's tree has released no recovery yet. The rooted
+  bootloader carries a button hook,
+  `uboot_button.S`: a held volume up button makes stock U-Boot answer its
+  own boot mode 8, in which it boots slot B's recovery, so that TWRP needs
+  no pads. It sets the button's pin itself first, as the bootloader's USB
+  loader leaves the pin two ways; the Echo ran it in a loader in the RAM,
+  volume up held, and stock took its boot mode 8 up to the kernel, which a
+  loader in the RAM brings no further on a Brownie. `root-a` with the hook
+  was written to its `uboot_a` over
+  fastboot and read back alike, and the Echo booted rooted Fire OS from it
+  with volume up up and TWRP with volume up held from before the power went
+  on, `misc` and IDME as they were, and, restarted out of that TWRP with the
+  button up, rooted Fire OS again. A recovery loader that embeds
+  no boot command is packed with no size written into it. Its boot volumes
+  hold 50 erase blocks each, 12697600 bytes, as its stock U-Boot resizes
+  them at every boot, and a recovery built as Cannoli's is needs 57. One
+  built without nano, bash, Python and MTP, `charger` and keymaster's
+  libraries makes 12320768 bytes, 49 blocks: `docs/brownie.md` has what
+  was measured. Its USB port needs no mode written: the Echo's kernel has
+  no `mt_usb` device, and TWRP enumerated without one. The recovery it
+  packs says on the Echo's light ring that TWRP is up: `usb.rc` starts
+  `leds.sh` once adbd is ready, which takes the ring over from the
+  kernel's boot animation and fills it in TWRP's orange, and `breathe`,
+  `pulse`, `chase` and `off` are its other looks. Each look ran from adb
+  in TWRP, and the script, started as init starts the
+  service, took the ring over in the recovery's own context. With the
+  script in, the recovery makes 12324864 bytes, still 49 blocks, alike
+  from firebreak's packer and the tree's; that image was written to an
+  Echo's `boot_b` and, started with volume up held, filled the ring in
+  orange as the service's. Run by hand from adb, it keeps the shell's
+  output, as adbd gives its shells a `TMPDIR` that recovery does not
+  have, which ended a first version at its log.
+- Brownie's route downloads everything from Brownie's own release: the
+  recovery, and the adb daemon, the policy tool and the UBI helper, which
+  hold Cannoli's programs byte for byte under archives named for Brownie.
+  Nothing comes from Cannoli's release, so changing it never reaches a
+  Brownie. Its release is `recovery-2026-12-06`.
 - The `brotli` extra installs Brotli 1.2.1, which publishes wheels for Python
   3.14. Brotli 1.1.0 had none, so on Python 3.14 the extra was built from
   source and needed a C compiler.
