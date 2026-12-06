@@ -398,8 +398,9 @@ written to `uboot_b`.
   both of the first two asks and an untouched one goes on into stock's own
   entry; on the Echo, [a loader in the RAM ran it with the button
   held](#the-button-hook), and an Echo with it in its `uboot_a` booted
-  rooted Fire OS with the button up and TWRP with volume up held. Cannoli's hook, in `uboot_buttons.S`, reads a
-  chip over I2C and overrides `mtk_boot`; Brownie's needs no command.
+  rooted Fire OS with the button up and TWRP with volume up held.
+  Cannoli's hook, in `uboot_buttons.S`, reads a chip over I2C and
+  overrides `mtk_boot`; Brownie's needs no command.
 - **The payload is AArch64 code**, as Cannoli's is, loaded at `0x44e00000`,
   and it keeps its functions' names in it, `resize_boot_volume` among them.
 - **Its device tree is another.** Cannoli's two largest patches edit the
@@ -532,8 +533,9 @@ from the bootloader in its `uboot_a`, rooted Fire OS with the button up and
 TWRP with volume up held. Holding volume up from before the power goes on
 until TWRP answers starts slot B's TWRP. Stock U-Boot takes its own boot
 mode 8 for that boot and writes nothing, so a restart from TWRP boots
-rooted Fire OS again, as the same Echo did. TWRP has no screen, and says it is up on the Echo's light
-ring, which fills in TWRP's orange once its adb is ready:
+rooted Fire OS again, as the same Echo did. TWRP has no screen, and says it
+is up on the Echo's light ring, which fills in TWRP's orange once its adb is
+ready:
 [the light ring](#the-light-ring) has what else it can show. The Echo's USB
 loader is the other way in, as it was for the
 unlock: `recovery-b` selects slot B and asks stock U-Boot for its recovery,

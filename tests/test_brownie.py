@@ -10,19 +10,20 @@ import json
 import lzma
 import os
 import pathlib
+import re
 import shutil
 import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import types
-import urllib.error
 import zipfile
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import FIT_KEY, FitTree, fit_image, pss_sign
+from conftest import FIT_KEY, NEEDS_SH, FitTree, fit_image, pss_sign
 from test_cannoli_repack import (
     ENGINE,
     FLAGS,
@@ -30,13 +31,15 @@ from test_cannoli_repack import (
     HEADER,
     OTAD,
     PROPS,
-    Echo as Policy,
     directory,
     file,
 )
+from test_cannoli_repack import (
+    Echo as Policy,
+)
 
 from firebreak import __main__ as main
-from firebreak import cache, cannoli, cannoli_build, route, squashfs, ubi
+from firebreak import cannoli, cannoli_build, route, squashfs, ubi
 from firebreak import cannoli_repack as repack
 from firebreak.devices import BUILDS, LOADER_UNLOCKS, TARGETS
 from firebreak.devices import brownie as declaration
@@ -46,44 +49,94 @@ from firebreak.plugin import FastbootFlash, Nand, Write
 from firebreak.states import State
 from firebreak.ui import FatalError
 
-# The payload of each loader the Echo has started, of those the route still ships. First, through
-# firebreak's own upload: access as firebreak reseals it, 970752 bytes, SHA-256 24a1320d…, and
-# select-a and select-b, 970752 bytes, SHA-256 d0c87f56… and 9df35b15…; select-b's table went
-# when `recovery-b` took its command, as the test of that table tells. Next: recovery-b, from the
-# RAM, and the Echo came up in TWRP; then root-a, written to the Echo's uboot_a by the route's own
-# second stage, from which it booted rooted Fire OS: that payload is ROOTED below. The button
-# hook on volume up was then run in a loader started in the RAM, with the button held: it
-# answered 8, and stock's own boot mode 8 ran up to `Starting kernel ...`; and root-a with that
-# hook was written to the Echo's uboot_a over fastboot, read back alike, and it booted rooted
-# Fire OS from it with the button up and TWRP with volume up held, and, restarted out of that
-# TWRP, rooted Fire OS again: that payload is HOOKED below.
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+# What a trigger file reads while the kernel animates the ring.
+AS_BOOT_ANIM = "none mmc0 timer [boot-anim]"
+BUILT = b"the system image, built on the computer"
+# the linker's zero padding before the exception vectors, which it aligns to 2048 bytes
+CAVE = 0x151B8
+CHECKS = {"init.rc": b"on early-init\n\nimport /init.firebreak.rc\n"}
+FIT = b"\xd0\x0d\xfe\xed"
+GET_BOOTMODE = 0x1BDC  # what stock asks five times in a boot
+GPIO = 0x10005000  # the GPIO block, at the address stock's own device tree gives it
+GRAPHICS = b"ELF" + b"headless memory graphics" + b" backend"
+HOOK = 0x448A4  # where the slot loaders' hook and the recovery loader's live
+HOOKED = "c565839bf0b35ea9010cc3b861dd9e6ba53af1a95effa8010920ffbb11ebdb06"
+LOAD = b"ubi read 48000000 boot_b 010000;"
+MADE = ("access", "boot_b", "select-a", "recovery-b", "uboot_a")
+MARKER = b"brownie-rec-??\0"
+OTHER = "BUILT-FOR-ANOTHER-DOT"
+PAYLOAD = bytes(range(256)) * 8 + LOAD + bytes(range(256)) * 8
+
+
+PATCHED = b"\x00\x00\x80\x52" + PAYLOAD[4:-2] + b"\x5f\xd6"
+
+
+PIN = 0x10005010  # data in of pins 32 to 63: the GPIO block and 16 bytes a bank
+
+
+# The payload of each loader the Echo has started, of those the route still ships.
+# First, through firebreak's own upload: access as firebreak reseals it, 970752 bytes,
+# SHA-256 24a1320d…, and select-a and select-b, 970752 bytes, SHA-256 d0c87f56… and
+# 9df35b15…; select-b's table went when `recovery-b` took its command, as the test of
+# that table tells. Next: recovery-b, from the RAM, and the Echo came up in TWRP; then
+# root-a, written to the Echo's uboot_a by the route's own second stage, from which it
+# booted rooted Fire OS: that payload is ROOTED below. The button hook on volume up was
+# then run in a loader started in the RAM, with the button held: it answered 8, and
+# stock's own boot mode 8 ran up to `Starting kernel ...`; and root-a with that hook was
+# written to the Echo's uboot_a over fastboot, read back alike, and it booted rooted
+# Fire OS from it with the button up and TWRP with volume up held, and, restarted out of
+# that TWRP, rooted Fire OS again: that payload is HOOKED below.
 RAN = {
     "access": "89253c6f5d4c529c8a3c13d9d76cf85879766b2c1858fb502d01f3bcb64821df",
     "recovery-b": "5fe95fc25f2c668f83486c8986804eaefb05cd5294def525c4a6895ce5247829",
     "select-a": "6dfb01891add4c14699932491ddf8c3a66554bc848ec14f1e3457081e9363c75",
 }
-# The root patches alone, which the Echo has started and booted rooted, and as root-a ships
-# them, with the button hook on volume up on top, which the Echo has booted rooted from with
-# the button up, and TWRP from with volume up held.
-ROOTED = "003ab33f46f9e8d76b6a039c9f3bffa5b96891fac6f9b4369b2b04000a9cb519"
-HOOKED = "c565839bf0b35ea9010cc3b861dd9e6ba53af1a95effa8010920ffbb11ebdb06"
-BUILT = b"the system image, built on the computer"
-CHECKS = {"init.rc": b"on early-init\n\nimport /init.firebreak.rc\n"}
-FIT = b"\xd0\x0d\xfe\xed"
-GRAPHICS = b"ELF" + b"headless memory graphics" + b" backend"
-LOAD = b"ubi read 48000000 boot_b 010000;"
-MADE = ("access", "boot_b", "select-a", "recovery-b", "uboot_a")
-OTHER = "BUILT-FOR-ANOTHER-DOT"
-PAYLOAD = bytes(range(256)) * 8 + LOAD + bytes(range(256)) * 8
-PATCHED = b"\x00\x00\x80\x52" + PAYLOAD[4:-2] + b"\x5f\xd6"
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-SERIAL = "TEST1234"
+
+
 # Taken before any fixture replaces them: the real things, for their own tests.
 REAL_WAIT = cannoli.wait_recovery
 
 
+RING = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+# The root patches alone, which the Echo has started and booted rooted, and as root-a
+# ships them, with the button hook on volume up on top, which the Echo has booted rooted
+# from with the button up, and TWRP from with volume up held.
+ROOTED = "003ab33f46f9e8d76b6a039c9f3bffa5b96891fac6f9b4369b2b04000a9cb519"
+
+
+SERIAL = "TEST1234"
+
+
+# a register's offset in the block, the bits of pin 40 to clear in it and those to set
+SETTINGS = (
+    (0x220, 0x7, 0),  # the mode: GPIO
+    (0x150, 0x100, 0),  # the direction: input
+    (0x470, 0, 0x1000),  # the input enabled
+    (0x870, 0, 0x100),  # the pull on
+    (0x910, 0x100, 0),  # and up
+)
+
+
+# slot B active and left untried, as stock's bcb write takes it
+SLOT = b"bcb write 14 7 1 15 7 0\0"
+
+
+STRINGS = 0xAF3A2  # the bcb long help, which the command table does not point to
+
+
+TRIGGER = b"idme bootmode 3\0"  # stock U-Boot's own recovery trigger, for one boot
+
+
 class Echo:
-    """The Echo as recovery sees it: what it holds, and what firebreak did to it."""
+    # The Echo as recovery sees it: what it holds, and what firebreak did to it.
 
     # Brownie's volumes, in the order its own init.nand.ubi.rc symlinks them.
     @staticmethod
@@ -164,7 +217,11 @@ class Echo:
 
 
 class Loader:
-    """The Echo's bootloader, holding whatever image firebreak started in its RAM."""
+    # The Echo's bootloader, holding whatever image firebreak started in its RAM.
+
+    @staticmethod
+    def variable(name: str) -> str:
+        return hex(declaration.NAND.limits[name.partition(":")[2]])
 
     def __init__(self) -> None:
         self.actions: list[object] = []
@@ -176,14 +233,11 @@ class Loader:
     def ram(self, image: pathlib.Path, product: str) -> None:
         self.actions.append(("ram", image.stem, product))
 
-    def variable(self, name: str) -> str:
-        return hex(declaration.NAND.limits[name.partition(":")[2]])
-
 
 # The OTA's images, already read out, and the tables' pins set to them.
 @pytest.fixture
 def rig(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Echo, Loader]:
-    """The Echo and its bootloader as fakes, aimed at rooted Fire OS, asked nothing."""
+    # The Echo and its bootloader as fakes, aimed at rooted Fire OS, asked nothing.
     echo, loader = Echo(), Loader()
     asked: list[str] = []  # What firebreak asked to do, had it a user to ask.
     monkeypatch.setattr(cannoli, "asked", asked, raising=False)
@@ -219,7 +273,7 @@ def rig(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Echo, 
     monkeypatch.setattr(
         cannoli,
         "loaders_of",
-        lambda _parts, _size: {"select-a": b"", "recovery-b": b""},
+        lambda _parts, _size: {"recovery-b": b"", "select-a": b""},
     )
     helper = tmp_path / "ubivol.img"
     helper.write_bytes(b"helper")
@@ -233,7 +287,7 @@ def rig(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Echo, 
 
 @pytest.fixture
 def stock(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Brownie's stock system image: the files firebreak edits, as stock has them."""
+    # Brownie's stock system image: the files firebreak edits, as stock has them.
     root = directory(
         ("default.prop", file(PROPS)),
         ("fstab.mt8512", file(FSTAB)),
@@ -262,7 +316,7 @@ def stock(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 def aimed(module: object, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    """Point a module's ARGUMENTS at one of Brownie's targets."""
+    # Point a module's ARGUMENTS at one of Brownie's targets.
     assert isinstance(module.ARGUMENTS, argparse.Namespace)
     arguments = module.ARGUMENTS
     monkeypatch.setattr(
@@ -272,7 +326,7 @@ def aimed(module: object, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
 
 
 def boot_image(compression: bytes = b"gzip") -> bytes:
-    """A stock boot FIT signed as Brownie's is: no signed node covers the ramdisk."""
+    # A stock boot FIT signed as Brownie's is: no signed node covers the ramdisk.
     tree = FitTree()
     tree.begin("")
     tree.begin("images")
@@ -326,8 +380,18 @@ def inventory() -> dict[str, ubi.Volume]:
     }
 
 
+def named(code: list[int], at: int, start: int) -> int:
+    # The payload offset that the adrp at `code[at]`, with the add after it, names.
+    adrp, add = code[at], code[at + 1]
+    assert adrp >> 24 & 0x9F == 0x90, hex(adrp)
+    assert add >> 24 == 0x91, hex(add)
+    immediate = ((adrp >> 5 & 0x7FFFF) << 2) | (adrp >> 29 & 3)
+    immediate -= 1 << 21 if immediate & 1 << 20 else 0
+    return ((start + 4 * at) & ~0xFFF) + (immediate << 12) + (add >> 10 & 0xFFF)
+
+
 def patch_tables(directory: pathlib.Path, **changes: object) -> Nand:
-    """Brownie's tables with its four checked patch tables under `directory`."""
+    # Brownie's tables with its four checked patch tables under `directory`.
     directory.mkdir()
     for name in declaration.NAND.recipes.values():
         (directory / (name + ".json")).write_text(
@@ -352,6 +416,46 @@ def pinned(directory: pathlib.Path, image: str) -> tuple[int, str]:
     return ((directory / image).stat().st_size, digest(directory / image))
 
 
+def plays(
+    ring: pathlib.Path,
+    where: pathlib.Path,
+    *arguments: str,
+    seconds: float = 2.5,
+    tmpdir: pathlib.Path | None = None,
+    until: Callable[[], bool] | None = None,
+) -> int | None:
+    # Run the script on the ring of files for `seconds`, or until it ends: its status if
+    # it did, None if not. What it says on the shell is left in `where`/shell, and its
+    # log is looked for under `tmpdir` if that is given.
+    with (where / "shell").open(
+        "a"
+    ) as shell:  # appended to: a test may run the script twice
+        process = subprocess.Popen(
+            ["sh", str(declaration.NAND.assets / "leds.sh"), *arguments],
+            env={
+                "LEDS": str(ring),
+                "PATH": os.environ["PATH"],
+                "TMPDIR": str(tmpdir or where),
+            },
+            start_new_session=True,
+            stderr=shell,
+            stdout=shell,
+        )
+        # With `until`, the script runs until the ring shows what it asks for, read
+        # between two of its writes: a kill at a fixed time can land in one, and a
+        # slow runner may not have got that far.
+        deadline = time.monotonic() + (10 if until else seconds)
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                return process.returncode
+            if until is not None and until():
+                break
+            time.sleep(0.01)
+        os.killpg(process.pid, signal.SIGKILL)  # the script and the sleep it is in
+        process.wait()
+        return None
+
+
 def ramdisk(init: str = "init.recovery.mt8512.rc") -> bytes:
     def header(inode: int) -> bytes:
         return b"070701" + f"{inode:08x}".encode() + b"0" * 96
@@ -367,6 +471,13 @@ def ramdisk(init: str = "init.recovery.mt8512.rc") -> bytes:
     return gzip.compress(cannoli_build.write_cpio(entries), mtime=0)
 
 
+def reached(code: list[int], at: int, start: int) -> int:
+    # The payload offset a bl at `code[at]` reaches.
+    offset = code[at] & 0x3FFFFFF
+    offset -= 1 << 26 if offset & 1 << 25 else 0
+    return start + 4 * at + 4 * offset
+
+
 # Makes the repack a no-op that records what it was given.
 def repacking(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> list[dict]:
     repacked: list[dict] = []
@@ -379,6 +490,26 @@ def repacking(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> list[d
     (tmp_path / "adbd").mkdir()
     (tmp_path / "tools").mkdir()
     return repacked
+
+
+def ring_of_files(path: pathlib.Path) -> pathlib.Path:
+    # Twelve directories of files in place of the LEDs: what the script writes is what a
+    # file then holds.
+    for n in RING:
+        led = path / f"lp5036:ledmod_{n}"
+        led.mkdir(parents=True)
+        for name in ("trigger", "brightness", "red", "green", "blue"):
+            (led / name).write_text(AS_BOOT_ANIM + "\n" if name == "trigger" else "0\n")
+    return path
+
+
+def shown(ring: pathlib.Path, name: str) -> list[str]:
+    return [(ring / f"lp5036:ledmod_{n}" / name).read_text().strip() for n in RING]
+
+
+def signed(value: int, bits: int) -> int:
+    # A branch's immediate of `bits` bits, as the signed count of instructions it is.
+    return value - (1 << bits) if value & 1 << bits - 1 else value
 
 
 def test_a_backup_names_brownie_and_suits_no_other_echo(
@@ -445,6 +576,22 @@ def test_a_loader_signed_under_another_key_than_brownie_s_is_refused(
         cannoli_build.loaders(fit_image(PAYLOAD), 0, nand=tables)
 
 
+@NEEDS_SH
+def test_a_look_or_a_colour_that_is_not_one_leaves_the_ring_alone(
+    tmp_path: pathlib.Path,
+) -> None:
+    ring = ring_of_files(tmp_path / "leds")
+    assert plays(ring, tmp_path, "blink", seconds=5) == 1
+    assert plays(ring, tmp_path, "fill", "orange", seconds=5) == 1
+    assert shown(ring, "trigger") == [AS_BOOT_ANIM] * 12
+    said = "Unknown look: blink. Give fill, breathe, pulse, chase or off.\n"
+    said += "Not a colour: orange. Give red,green,blue.\n"
+    assert (
+        tmp_path / "brownie-leds.log"
+    ).read_text() == said  # under init the log is all there is
+    assert (tmp_path / "shell").read_text() == said  # by hand, the shell gets it too
+
+
 def test_a_ramdisk_with_cannoli_s_init_file_is_not_packed() -> None:
     with pytest.raises(FatalError, match="not one this route packs"):
         cannoli_build.recovery(
@@ -461,6 +608,43 @@ def test_a_recovery_image_over_brownie_s_stock_one_stops() -> None:
         cannoli_build.recovery(boot_image(), ramdisk(), GRAPHICS, small)
 
 
+def test_a_recovery_loader_started_in_the_ram_has_no_size_to_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    # Brownie's recovery loader embeds no command: `load` is empty, and nothing is
+    # looked for or written into the loader, whatever size the recovery image came to.
+    tables = patch_tables(tmp_path / "assets", key=FIT_KEY, load=b"")
+    made = cannoli_build.loaders(fit_image(PAYLOAD), 0xABCDEF, nand=tables)
+    assert fit.Fit(made["recovery-b"]).prop(fit.IMAGE, "data") == PATCHED
+    assert LOAD in made["recovery-b"]  # the payload is left as its table made it
+
+
+@NEEDS_SH
+def test_a_shell_of_adbd_with_no_directory_to_log_in_still_takes_the_ring_over(
+    tmp_path: pathlib.Path,
+) -> None:
+    # Read in TWRP: adbd gives its shells TMPDIR=/data/local/tmp, which recovery does
+    # not have, and the script died at its log on the Echo.
+    ring = ring_of_files(tmp_path / "leds")
+    said = "Unknown look: blink. Give fill, breathe, pulse, chase or off.\n"
+    missing = tmp_path / "missing"
+    assert plays(ring, tmp_path, "blink", seconds=5, tmpdir=missing) == 1
+    assert (tmp_path / "shell").read_text() == said  # said once, on the shell
+    plays(
+        ring,
+        tmp_path,
+        tmpdir=missing,
+        until=lambda: (
+            shown(ring, "trigger") == ["none"] * 12
+            and "255" in shown(ring, "brightness")
+        ),
+    )
+    assert shown(ring, "trigger") == ["none"] * 12
+    assert "255" in shown(ring, "brightness")
+    assert not missing.exists()
+    assert not (tmp_path / "brownie-leds.log").exists()
+
+
 def test_a_unit_is_never_stale_so_nothing_is_upgraded(
     rig: tuple[Echo, Loader], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -473,10 +657,15 @@ def test_a_unit_is_never_stale_so_nothing_is_upgraded(
     assert echo.written() == []
 
 
+@NEEDS_SH
+def test_an_echo_with_no_such_ring_has_nothing_to_show(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "leds").mkdir()
+    assert plays(tmp_path / "leds", tmp_path, seconds=5) == 0
+
+
+@pytest.mark.usefixtures("rig")
 @pytest.mark.parametrize("name", ["boot", "system", "uboot"])
-def test_an_ota_part_that_is_not_the_pinned_8349_one_is_refused(
-    rig: tuple[Echo, Loader], name: str
-) -> None:
+def test_an_ota_part_that_is_not_the_pinned_8349_one_is_refused(name: str) -> None:
     (declaration.NAND.parts / f"{name}.img").write_bytes(FIT + b"another image")
     parts = cannoli.Parts(declaration.NAND.parts, declaration.NAND.images)
     with pytest.raises(FatalError, match="differs from the pinned 8349 image"):
@@ -495,8 +684,29 @@ def test_cannoli_keeps_its_own_tables() -> None:
         assert State.STALE_TWRP in route.stages()
 
 
+def test_every_build_ships_the_uboot_and_tee_the_route_leaves_alone() -> None:
+    # Read in TWRP: the Echo carries Fire OS 6 8149, whose boot and system images are
+    # not 8349's, and it started the 8349 kernel in TWRP. The route writes 8349's system
+    # and boot image to slot A, and no U-Boot or TEE, which holds on an Echo of any
+    # build only if every build ships the same ones.
+    with (ROOT / "firebreak/devices/brownie-partitions.csv").open() as source:
+        rows = list(csv.reader(source))
+    builds: dict[str, dict[str, str]] = {}
+    for _device, _model, build, partition, _bytes, checksum in rows[1:]:
+        builds.setdefault(build, {})[partition] = checksum
+    assert len(builds) == 6
+    newest = builds["Fire OS 6 8349"]
+    for build, images in builds.items():
+        for partition in ("uboot", "tee1", "tee2"):
+            assert images[partition] == newest[partition], (build, partition)
+    older = builds["Fire OS 6 8149"]
+    assert older["boot"] != newest["boot"]
+    assert older["system"] != newest["system"]
+
+
+@pytest.mark.usefixtures("rig")
 def test_extracted_reads_boot_system_and_uboot_out_of_the_ota(
-    rig: tuple[Echo, Loader], monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     (declaration.NAND.parts / "uboot.img").unlink()
     seen: list[tuple[str, ...]] = []
@@ -545,7 +755,7 @@ def test_recovery_answers_for_brownie_and_names_it(
     with pytest.raises(FatalError) as stopped:
         real.command("get-state")
     assert stopped.value.message == f"Brownie {ubi.FAILED}"
-    assert cannoli.ADB_FAILED == f"Cannoli {ubi.FAILED}"
+    assert f"Cannoli {ubi.FAILED}" == cannoli.ADB_FAILED
 
 
 @pytest.mark.parametrize("declared", [b"gzip", b"none"])
@@ -590,192 +800,79 @@ def test_the_asset_names_are_brownie_s() -> None:
     assert usb.count(b"${ro.serialno}") == 1
     assert usb.count(b"Brownie-TWRP") == 1
     assert usb.count(b"brownie-usb-bind") == 3  # started, named as a service, bound
-    assert usb.count(b"brownie-leds") == 3  # started, named as a service, and its script
+    assert (
+        usb.count(b"brownie-leds") == 3
+    )  # started, named as a service, and its script
     assert b"cannoli" not in usb.lower()
-    for script, log in (("bind.sh", "brownie-usb.log"), ("leds.sh", "brownie-leds.log")):
+    for script, log in (
+        ("bind.sh", "brownie-usb.log"),
+        ("leds.sh", "brownie-leds.log"),
+    ):
         text = (declaration.NAND.assets / script).read_text()
         assert text.startswith("#!/sbin/sh\n")
         assert log in text
         assert "cannoli" not in text.lower()
 
 
-def test_the_usb_init_is_cannoli_s_but_for_the_echo_s_name() -> None:
-    # Read in TWRP: the Echo's kernel has no `mt_usb` device, the one stock's own recovery
-    # recovery ramdisk writes the mode of, and adb enumerated without it, as `18d1:d001`, with
-    # the gadget bound to `11211000.usb`. The image that ran carried a line that wrote that
-    # node: it named nothing, and is gone. What else is Brownie's is the light ring's script,
-    # started with the bind and named as a service after it.
-    usb = (declaration.NAND.assets / "usb.rc").read_text()
-    cannolis = (cannoli_build.ASSETS / "usb.rc").read_text()
-    ring = (
-        "service brownie-leds /sbin/sh /sbin/brownie-leds.sh\n"
-        "    disabled\n"
-        "    seclabel u:r:recovery:s0\n"
-    )
-    assert usb == cannolis.replace("Cannoli-TWRP", "Brownie-TWRP").replace(
-        "cannoli-usb-bind", "brownie-usb-bind"
-    ).replace("    start brownie-usb-bind\n", "    start brownie-usb-bind\n    start brownie-leds\n") + (
-        "\n" + ring
-    )
-    assert "mt_usb" not in usb
-    assert not (cannoli_build.ASSETS / "leds.sh").exists()  # Cannoli's Dot has no ring to light
-
-
-RING = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
-# What a trigger file reads while the kernel animates the ring.
-AS_BOOT_ANIM = "none mmc0 timer [boot-anim]"
-
-
-def ring_of_files(path: pathlib.Path) -> pathlib.Path:
-    """Twelve directories of files in place of the LEDs: what the script writes is what a file then holds."""
-    for n in RING:
-        led = path / f"lp5036:ledmod_{n}"
-        led.mkdir(parents=True)
-        for name in ("trigger", "brightness", "red", "green", "blue"):
-            (led / name).write_text(AS_BOOT_ANIM + "\n" if name == "trigger" else "0\n")
-    return path
-
-
-def shown(ring: pathlib.Path, name: str) -> list[str]:
-    return [(ring / f"lp5036:ledmod_{n}" / name).read_text().strip() for n in RING]
-
-
-def plays(
-    ring: pathlib.Path,
-    where: pathlib.Path,
-    *arguments: str,
-    seconds: float = 2.5,
-    tmpdir: pathlib.Path | None = None,
-) -> int | None:
-    """Run the script on the ring of files for `seconds`, or until it ends: its status if it did, None if not.
-
-    What it says on the shell is left in `where`/shell, and its log is looked for under `tmpdir` if that is given.
-    """
-    with (where / "shell").open("a") as shell:  # appended to: a test may run the script twice
-        process = subprocess.Popen(
-            ["sh", str(declaration.NAND.assets / "leds.sh"), *arguments],
-            env={
-                "LEDS": str(ring),
-                "PATH": os.environ["PATH"],
-                "TMPDIR": str(tmpdir or where),
-            },
-            stdout=shell,
-            stderr=shell,
-            start_new_session=True,
+def test_the_button_hook_assembles_from_its_source() -> None:
+    source = declaration.NAND.assets / "uboot_button.S"
+    text = source.read_text()
+    assert f".equ STOCK, 0x{GET_BOOTMODE:x}" in text
+    assert f".equ HOOK, 0x{CAVE:x}" in text
+    if not (shutil.which("llvm-mc") and shutil.which("llvm-objcopy")):
+        pytest.skip("llvm-mc and llvm-objcopy are not installed")
+    with tempfile.TemporaryDirectory() as directory:
+        obj, binary = (
+            pathlib.Path(directory) / name for name in ("hook.o", "hook.bin")
         )
-        try:
-            return process.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)  # the script and the sleep it is in
-            process.wait()
-            return None
+        subprocess.run(
+            [
+                "llvm-mc",
+                "-triple=aarch64",
+                "-filetype=obj",
+                "-o",
+                str(obj),
+                str(source),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "llvm-objcopy",
+                "-O",
+                "binary",
+                "--only-section=.text",
+                str(obj),
+                str(binary),
+            ],
+            check=True,
+        )
+        assembled = binary.read_bytes()
+    root = json.loads((declaration.NAND.assets / "root-a.json").read_text())
+    entry, hook = (bytes.fromhex(change["new"]) for change in root["changes"][2:])
+    # Assembled at the payload's own offsets: nothing before get_bootmode, its branch,
+    # nothing again, then the hook where it is planted, to the last word of its table of
+    # settings, which is zero and is left to the padding.
+    assert assembled[:GET_BOOTMODE] == bytes(GET_BOOTMODE)
+    assert assembled[GET_BOOTMODE : GET_BOOTMODE + 4] == entry
+    assert assembled[GET_BOOTMODE + 4 : CAVE] == bytes(CAVE - GET_BOOTMODE - 4)
+    assert assembled[CAVE:-4] == hook
+    assert assembled[-4:] == bytes(4)
 
 
-def test_the_ring_fills_in_twrp_s_orange_once_adbd_is_ready() -> None:
-    # Read in TWRP: the ring is twelve RGB LEDs behind an LP5036 at 0x31 on the first
-    # I2C bus. The kernel gives each a directory under /sys/class/leds, lp5036:ledmod_0 to
-    # lp5036:ledmod_11, with red, green, blue, brightness over all three, and a trigger; the
-    # device tree names boot-anim as each one's trigger. Nothing in recovery took the ring over,
-    # so it cycled through the kernel's boot animation for as long as recovery ran. The USB init
-    # file, which the packer puts in, starts the script with the bind: adbd is ready, and the
-    # ring says so. The image with the script in was written to the Echo's `boot_b`, and the
-    # Echo, started with volume up held, lit the ring by it.
-    usb = (declaration.NAND.assets / "usb.rc").read_text()
-    assert (
-        "on property:sys.usb.ffs.ready=1\n"
-        "    start brownie-usb-bind\n"
-        "    start brownie-leds\n"
-    ) in usb
-    assert (
-        "service brownie-leds /sbin/sh /sbin/brownie-leds.sh\n"
-        "    disabled\n"
-        "    seclabel u:r:recovery:s0\n"
-    ) in usb
-
-
+@NEEDS_SH
 def test_the_default_look_takes_the_ring_over_and_leaves_it_lit(
     tmp_path: pathlib.Path,
 ) -> None:
     ring = ring_of_files(tmp_path / "leds")
-    assert plays(ring, tmp_path) is None  # a look lasts as long as recovery does
+    lit = ["255"] * 12
+    # a look lasts as long as recovery does
+    assert plays(ring, tmp_path, until=lambda: shown(ring, "brightness") == lit) is None
     assert shown(ring, "trigger") == ["none"] * 12
     assert shown(ring, "brightness") == ["255"] * 12
     assert shown(ring, "red") == ["255"] * 12
     assert shown(ring, "green") == ["127"] * 12
     assert shown(ring, "blue") == ["0"] * 12
-
-
-def test_the_ring_fills_one_led_at_a_time(tmp_path: pathlib.Path) -> None:
-    ring = ring_of_files(tmp_path / "leds")
-    plays(ring, tmp_path, seconds=0.3)  # a third of the way in
-    lit = shown(ring, "brightness")
-    assert "255" in lit and "0" in lit  # the start of it is lit and the rest dark
-    assert lit == ["255"] * lit.count("255") + ["0"] * lit.count("0")
-
-
-def test_the_other_looks_and_a_colour_of_one_s_own(tmp_path: pathlib.Path) -> None:
-    where = tmp_path / "breathe"
-    where.mkdir()
-    ring = ring_of_files(where / "leds")
-    plays(ring, where, "breathe", "0,200,255", seconds=2)
-    assert shown(ring, "trigger") == ["none"] * 12
-    assert shown(ring, "red") == ["0"] * 12
-    assert shown(ring, "green") == ["200"] * 12
-    assert shown(ring, "blue") == ["255"] * 12
-
-    where = tmp_path / "pulse"
-    where.mkdir()
-    ring = ring_of_files(where / "leds")
-    plays(ring, where, "pulse", seconds=2)
-    assert set(shown(ring, "brightness")) <= {"0", "255"}
-
-    where = tmp_path / "chase"
-    where.mkdir()
-    ring = ring_of_files(where / "leds")
-    plays(ring, where, "chase", seconds=2)
-    assert sorted(shown(ring, "brightness")) == ["0"] * 9 + ["170", "255", "85"]
-
-    where = tmp_path / "off"
-    where.mkdir()
-    ring = ring_of_files(where / "leds")
-    assert plays(ring, where, "off") is None
-    assert shown(ring, "trigger") == ["none"] * 12
-    assert shown(ring, "brightness") == ["0"] * 12
-
-
-def test_a_look_or_a_colour_that_is_not_one_leaves_the_ring_alone(
-    tmp_path: pathlib.Path,
-) -> None:
-    ring = ring_of_files(tmp_path / "leds")
-    assert plays(ring, tmp_path, "blink", seconds=5) == 1
-    assert plays(ring, tmp_path, "fill", "orange", seconds=5) == 1
-    assert shown(ring, "trigger") == [AS_BOOT_ANIM] * 12
-    said = "Unknown look: blink. Give fill, breathe, pulse, chase or off.\n"
-    said += "Not a colour: orange. Give red,green,blue.\n"
-    assert (tmp_path / "brownie-leds.log").read_text() == said  # under init the log is all there is
-    assert (tmp_path / "shell").read_text() == said  # by hand, the shell gets it too
-
-
-def test_a_shell_of_adbd_with_no_directory_to_log_in_still_takes_the_ring_over(
-    tmp_path: pathlib.Path,
-) -> None:
-    # Read in TWRP: adbd gives its shells TMPDIR=/data/local/tmp, which recovery does not have, and the
-    # script died at its log on the Echo.
-    ring = ring_of_files(tmp_path / "leds")
-    said = "Unknown look: blink. Give fill, breathe, pulse, chase or off.\n"
-    missing = tmp_path / "missing"
-    assert plays(ring, tmp_path, "blink", seconds=5, tmpdir=missing) == 1
-    assert (tmp_path / "shell").read_text() == said  # said once, on the shell
-    plays(ring, tmp_path, seconds=0.3, tmpdir=missing)
-    assert shown(ring, "trigger") == ["none"] * 12
-    assert "255" in shown(ring, "brightness")
-    assert not missing.exists()
-    assert not (tmp_path / "brownie-leds.log").exists()
-
-
-def test_an_echo_with_no_such_ring_has_nothing_to_show(tmp_path: pathlib.Path) -> None:
-    (tmp_path / "leds").mkdir()
-    assert plays(tmp_path / "leds", tmp_path, seconds=5) == 0
 
 
 def test_the_device_is_the_echo_dot_of_2020_on_mt8512() -> None:
@@ -813,8 +910,10 @@ def test_the_loader_patch_tables_are_brownie_s_to_have(
     (parts / "uboot.img").write_bytes(fit_image(PAYLOAD))
     with pytest.raises(
         FatalError,
-        match="Firebreak has no Brownie patches for the access loader yet; see"
-        " docs/brownie.md",
+        match=re.escape(
+            "Firebreak has no Brownie patches for the access loader yet; see"
+            " docs/brownie.md"
+        ),
     ):
         cannoli.loaders_of(cannoli.Parts(parts, declaration.NAND.images), 0)
 
@@ -863,16 +962,17 @@ def test_the_loaders_are_brownie_s_four_and_none_is_written_to_uboot_b(
         0xABCDEF,
         nand=patch_tables(tmp_path / "assets", key=FIT_KEY),
     )
-    # access and select-a for the RAM, the rooted bootloader for uboot_a, and the recovery
-    # loader, which is started in the RAM too: the Echo left unrun what was written to its
-    # uboot_b.
+    # access and select-a for the RAM, the rooted bootloader for uboot_a, and the
+    # recovery loader, which is started in the RAM too: the Echo left unrun what was
+    # written to its uboot_b.
     assert sorted(made) == ["access", "recovery-b", "select-a", "uboot_a"]
-    for image, data in made.items():
+    for data in made.values():
         final = fit.Fit(data)
         assert final.prop(fit.IMAGE, "data") == PATCHED
         assert fit.verifies(final, FIT_KEY)  # the key the table gives
         assert len(data) == 12288
-    # Cannoli keeps its five: its recovery loader is written to uboot_b and embeds a command.
+    # Cannoli keeps its five: its recovery loader is written to uboot_b and embeds a
+    # command.
     assert set(cannoli_build.RECIPES) == {
         "access",
         "select-a",
@@ -885,15 +985,38 @@ def test_the_loaders_are_brownie_s_four_and_none_is_written_to_uboot_b(
         assert cannoli.nand().recipes is None
 
 
-def test_a_recovery_loader_started_in_the_ram_has_no_size_to_name(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (
+            ["backup", "--device", "brownie"],
+            "brownie takes unlock and stock only; see docs/brownie.md",
+        ),
+        (
+            ["short", "--device", "brownie"],
+            "is not shorted: its unlock starts in its bootloader's USB loader",
+        ),
+        (
+            ["unlock", "--device", "brownie", "--overlay", "nowhere.zip"],
+            "the layer cannot be read",
+        ),
+        (
+            ["unlock", "--overlay", "anywhere.zip"],
+            "--overlay goes with --device brownie or cannoli, and unlock",
+        ),
+    ],
+)
+def test_the_options_are_checked(
+    *,
+    arguments: list[str],
+    capsys: pytest.CaptureFixture[str],
+    message: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Brownie's recovery loader embeds no command: `load` is empty, and nothing is looked for or
-    # written into the loader, whatever size the recovery image came to.
-    tables = patch_tables(tmp_path / "assets", key=FIT_KEY, load=b"")
-    made = cannoli_build.loaders(fit_image(PAYLOAD), 0xABCDEF, nand=tables)
-    assert fit.Fit(made["recovery-b"]).prop(fit.IMAGE, "data") == PATCHED
-    assert LOAD in made["recovery-b"]  # the payload is left as its table made it
+    monkeypatch.setattr(name="argv", target=sys, value=["firebreak", *arguments])
+    with pytest.raises(SystemExit):
+        main.parsed()
+    assert message in capsys.readouterr().err
 
 
 def test_the_ota_is_amazon_s_own_and_pinned() -> None:
@@ -913,6 +1036,72 @@ def test_the_ota_is_amazon_s_own_and_pinned() -> None:
     assert declaration.CONFIG.adb_off_builds == {declaration.BUILD}
 
 
+@NEEDS_SH
+def test_the_other_looks_and_a_colour_of_one_s_own(tmp_path: pathlib.Path) -> None:
+    where = tmp_path / "breathe"
+    where.mkdir()
+    ring = ring_of_files(where / "leds")
+    plays(
+        ring,
+        where,
+        "breathe",
+        "0,200,255",
+        until=lambda: (
+            shown(ring, "trigger") == ["none"] * 12
+            and shown(ring, "blue") == ["255"] * 12
+        ),
+    )
+    assert shown(ring, "trigger") == ["none"] * 12
+    assert shown(ring, "red") == ["0"] * 12
+    assert shown(ring, "green") == ["200"] * 12
+    assert shown(ring, "blue") == ["255"] * 12
+
+    where = tmp_path / "pulse"
+    where.mkdir()
+    ring = ring_of_files(where / "leds")
+    plays(
+        ring,
+        where,
+        "pulse",
+        until=lambda: (
+            shown(ring, "trigger") == ["none"] * 12
+            and set(shown(ring, "brightness")) <= {"0", "255"}
+        ),
+    )
+    assert set(shown(ring, "brightness")) <= {"0", "255"}
+
+    where = tmp_path / "chase"
+    where.mkdir()
+    ring = ring_of_files(where / "leds")
+    chased = ["0"] * 9 + ["170", "255", "85"]
+    plays(
+        ring,
+        where,
+        "chase",
+        until=lambda: sorted(shown(ring, "brightness")) == chased,
+    )
+    assert sorted(shown(ring, "brightness")) == chased
+
+    where = tmp_path / "off"
+    where.mkdir()
+    ring = ring_of_files(where / "leds")
+    dark = ["0"] * 12
+    assert (
+        plays(
+            ring,
+            where,
+            "off",
+            until=lambda: (
+                shown(ring, "trigger") == ["none"] * 12
+                and shown(ring, "brightness") == dark
+            ),
+        )
+        is None
+    )
+    assert shown(ring, "trigger") == ["none"] * 12
+    assert shown(ring, "brightness") == ["0"] * 12
+
+
 def test_the_plan_has_no_firmware_upgrade_and_no_bootloader_step() -> None:
     plan = declaration.BL2_BROWNIE_V1_0_0.plan
     assert [type(step).__name__ for step in plan] == [
@@ -929,8 +1118,9 @@ def test_the_plan_has_no_firmware_upgrade_and_no_bootloader_step() -> None:
         "LoadRam",
         "Reboot",
     ]
-    # TWRP goes to slot B alone: the recovery loader is started in the RAM and asks stock
-    # U-Boot for the recovery itself, so no bootloader of this route is written anywhere.
+    # TWRP goes to slot B alone: the recovery loader is started in the RAM and asks
+    # stock U-Boot for the recovery itself, so no bootloader of this route is written
+    # anywhere.
     assert [(s.image, s.product) for s in plan if isinstance(s, LoadRam)] == [
         ("access", "brownie"),
         ("select-a", declaration.BCB),
@@ -957,7 +1147,66 @@ def test_the_plan_has_no_firmware_upgrade_and_no_bootloader_step() -> None:
         assert each.url.startswith(declaration.TREE + declaration.RELEASE)
         assert "cannoli" not in each.url
     for each in (declaration.RECOVERY, *files.values()):
-        assert len(each.sha256) == 64 and each.size
+        assert len(each.sha256) == 64
+        assert each.size
+
+
+def test_the_recovery_loader_is_the_slot_hook_with_stock_s_own_recovery_trigger() -> (
+    None
+):
+    # The Echo started stock from slot B with the first recovery loader in its uboot_b:
+    # the bootloader does not run what this route writes there. So `recovery-b` is
+    # started in the RAM, as the slot loaders are, and asks stock U-Boot for the
+    # recovery itself. Stock's `check_recovery_mode`, read at 0x41ff8 in the 8349
+    # U-Boot, boots the active slot's `-recovery` configuration when the IDME variable
+    # `bootmode` is 3, and at 0x4205c stock resets it to 1 at that boot: the trigger is
+    # good for one boot. Its `idme` command, at 0x24e0, sets a variable and writes IDME,
+    # and returns 0 only when both took. The Echo started this loader, answered
+    # `brownie-rec-11`, and came up in TWRP.
+    recovery = json.loads((declaration.NAND.assets / "recovery-b.json").read_text())
+    select = json.loads((declaration.NAND.assets / "select-a.json").read_text())
+    changes = recovery["changes"]
+    assert [change["offset"] for change in changes] == [
+        change["offset"] for change in select["changes"]
+    ]
+    # The access loader's two patches, the command dispatcher's check turned off and the
+    # call at boot that is pointed at the hook are the slot loader's own bytes.
+    same = [0, 1, 2, 4]
+    assert [changes[at]["new"] for at in same] == [
+        select["changes"][at]["new"] for at in same
+    ]
+    assert reached(words(changes[4]), 0, 0x185D8) == HOOK
+    hook, slot = words(changes[3]), words(select["changes"][3])
+    assert len(hook) == 27
+    assert len(slot) == 17
+    assert hook[0] == slot[0]
+    assert hook[-2:] == slot[-2:]
+    strings = SLOT + TRIGGER + b"fastboot usb 0\0" + MARKER
+    assert bytes.fromhex(changes[-1]["new"]) == strings
+    marker = STRINGS + len(strings) - len(MARKER)
+    for at, command, character in ((1, SLOT, 12), (11, TRIGGER, 13)):
+        # adrp and add name the command, run_command runs it, and whether it returned 0
+        # becomes a character of the marker: this is the slot loader's hook, twice over.
+        assert named(hook, at, HOOK) == STRINGS + strings.index(command)
+        assert [word & 0xFC000000 for word in hook[at + 2 : at + 7]] == [
+            word & 0xFC000000 for word in slot[3:8]
+        ]
+        assert reached(hook, at + 3, HOOK) == 0x308E8  # run_command
+        assert named(hook, at + 7, HOOK) == marker
+        assert (
+            hook[at + 9] == 0x39000000 | character << 10 | 1 << 5
+        )  # strb w0, [x1, #n]
+    assert named(hook, 21, HOOK) == STRINGS + len(SLOT + TRIGGER)
+    assert reached(hook, 24, HOOK) == 0x308E8
+    product = words(changes[5])
+    assert named(product, 0, 0x3E5E4) == marker  # getvar product answers the marker
+    assert reached(product, 2, 0x3E5E4) == 0x3E3E8  # fastboot_okay
+    assert recovery["patched_payload_sha256"] == RAN["recovery-b"]
+    # The recovery image is packed to boot that configuration, and the loader is started
+    # in the RAM: it embeds no boot command for a size to be written into.
+    assert declaration.NAND.recovery_config == b"brownie-mt8512-nand-pvt-recovery\0"
+    assert declaration.NAND.load == b""
+    assert MARKER[:-3].decode() + "11" == declaration.REC  # both commands returned 0
 
 
 def test_the_repack_edits_brownie_s_fstab_and_names_it(
@@ -970,10 +1219,10 @@ def test_the_repack_edits_brownie_s_fstab_and_names_it(
     daemon.write_bytes(b"our adbd")
     image, checks = repack.repack(
         daemon=daemon,
+        nand=declaration.NAND,
         recovery=Policy(),
         stock=stock,
         tools=tools,
-        nand=declaration.NAND,
     )
     assert len(image) <= declaration.NAND.system_limit
     assert checks["fstab.mt8512"] == FSTAB.replace(b"wait,verify,", b"wait,")
@@ -996,7 +1245,7 @@ def test_the_repack_image_may_not_exceed_brownie_s_stock_system(
     small = dataclasses.replace(declaration.NAND, system_limit=1024)
     with pytest.raises(FatalError, match="exceeds its UBI volume"):
         repack.repack(
-            daemon=daemon, recovery=Policy(), stock=stock, tools=tools, nand=small
+            daemon=daemon, nand=small, recovery=Policy(), stock=stock, tools=tools
         )
 
 
@@ -1032,6 +1281,48 @@ def test_the_restore_puts_the_otas_stock_images_back_on_both_slots_and_no_bootlo
     ]
 
 
+def test_the_ring_fills_in_twrp_s_orange_once_adbd_is_ready() -> None:
+    # Read in TWRP: the ring is twelve RGB LEDs behind an LP5036 at 0x31 on the first
+    # I2C bus. The kernel gives each a directory under /sys/class/leds, lp5036:ledmod_0
+    # to lp5036:ledmod_11, with red, green, blue, brightness over all three, and a
+    # trigger; the device tree names boot-anim as each one's trigger. Nothing in
+    # recovery took the ring over, so it cycled through the kernel's boot animation for
+    # as long as recovery ran. The USB init file, which the packer puts in, starts the
+    # script with the bind: adbd is ready, and the ring says so. The image with the
+    # script in was written to the Echo's `boot_b`, and the Echo, started with volume up
+    # held, lit the ring by it.
+    usb = (declaration.NAND.assets / "usb.rc").read_text()
+    assert (
+        "on property:sys.usb.ffs.ready=1\n"
+        "    start brownie-usb-bind\n"
+        "    start brownie-leds\n"
+    ) in usb
+    assert (
+        "service brownie-leds /sbin/sh /sbin/brownie-leds.sh\n"
+        "    disabled\n"
+        "    seclabel u:r:recovery:s0\n"
+    ) in usb
+
+
+@NEEDS_SH
+def test_the_ring_fills_one_led_at_a_time(tmp_path: pathlib.Path) -> None:
+    ring = ring_of_files(tmp_path / "leds")
+
+    def partway() -> bool:
+        lit = shown(ring, "brightness")
+        return (
+            "255" in lit
+            and "0" in lit
+            and lit == ["255"] * lit.count("255") + ["0"] * lit.count("0")
+        )
+
+    plays(ring, tmp_path, until=partway)  # partway in
+    lit = shown(ring, "brightness")
+    assert "255" in lit
+    assert "0" in lit
+    assert lit == ["255"] * lit.count("255") + ["0"] * lit.count("0")
+
+
 def test_the_root_stage_backs_up_repacks_writes_slot_a_and_selects_it(
     rig: tuple[Echo, Loader], monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
@@ -1065,6 +1356,122 @@ def test_the_root_stage_backs_up_repacks_writes_slot_a_and_selects_it(
         ("ram", "select-a", declaration.BCB),
         ("fastboot", "reboot"),
     ]
+
+
+def test_the_rooted_bootloader_answers_boot_mode_8_on_held_volume_up() -> None:  # ruff: ignore[too-many-statements]
+    # Volume up is SoC pin 40, KPROW0, and reads 0 while it is held: the stock kernel's
+    # device tree gives gpio-keys' volumeup that pin, a GPIO input with its pull up.
+    # Stock asks get_bootmode five times in a boot, three of them in board_late_init,
+    # once where loadcfg is chosen and once in check_recovery_mode. On 8 stock boots
+    # slot B's recovery by itself: boot_partition is set to boot_b, loadcfg takes the
+    # configuration with -recovery, and bootargs gets root=/dev/ram0 rw. So the hook
+    # answers 8, and writes nothing. A probe read the first stage leaving the key pins
+    # two ways in two boots: once as that tree has them, and once with the pull off, the
+    # input disabled and pins 40 and 42 outputs; in another boot pin 40 was on another
+    # function. So the hook sets pin 40 itself before it reads it, in five registers of
+    # the GPIO block, and waits for the pull to bring the pin up. What each register
+    # means was read from stock U-Boot's own pinctrl, which sets them for inputs and
+    # outputs: data in lies 0x10 past the block's address, 16 bytes a bank of 32 pins,
+    # and pin 40 is bit 8 of bank 1.
+    root = json.loads((declaration.NAND.assets / "root-a.json").read_text())
+    changes = root["changes"]
+    # The verity decision and the kernel command line's format, as they ran on the Echo;
+    # then get_bootmode's first instruction, and the hook in the padding before the
+    # vectors.
+    assert [change["offset"] for change in changes] == [
+        0x41D54,
+        0xB82F6,
+        GET_BOOTMODE,
+        CAVE,
+    ]
+    entry, hook = changes[2], changes[3]
+    displaced = bytes.fromhex(entry["old"])
+    assert displaced == bytes.fromhex("fd7bbda9")  # stp x29, x30, [sp, #-0x30]!
+    assert reached(words(entry), 0, GET_BOOTMODE) == CAVE
+    planted = bytes.fromhex(hook["new"])
+    # The code, then the state, a byte, then the table of settings, short of its last
+    # word, which is zero as the padding is.
+    assert len(planted) == 192
+    assert bytes.fromhex(hook["old"]) == bytes(192)
+    code = words({**hook, "new": planted[:132].hex()})
+
+    def named(word: int, at: int) -> int:
+        # The payload offset that an adr at `code[at]` names.
+        immediate = ((word >> 5 & 0x7FFFF) << 2) | word >> 29 & 3
+        return CAVE + 4 * at + signed(immediate, 21)
+
+    def branch(word: int, bits: int, at: int) -> int:
+        # The payload offset that a conditional branch at `code[at]` reaches.
+        return CAVE + 4 * at + 4 * signed(word >> 5 & ((1 << bits) - 1), bits)
+
+    # Not read yet, or the answer is the one kept: otherwise five settings are written.
+    assert code[0] & 0x9F00001F == 0x10000001
+    assert named(code[0], 0) == CAVE + 132
+    assert code[1] == 0x39400022  # ldrb w2, [x1]
+    assert code[2] & 0xFF00001F == 0x35000002  # cbnz w2
+    assert branch(code[2], 19, 2) == CAVE + 108  # decided
+    assert code[3] & 0x9F00001F == 0x10000003  # adr x3
+    assert named(code[3], 3) == CAVE + 136  # the table of settings
+    assert code[4] == 0x528000A4  # mov w4, #5: a turn for each setting
+    # Each setting: the register's offset is read from the table, the GPIO block's
+    # address is added to it, the register is read, bits are cleared and set, only pin
+    # 40's, and it is written.
+    assert code[5] == 0xB8404465  # ldr w5, [x3], #4
+    assert [word & 0xFFE0001F for word in code[6:8]] == [
+        0xD2800006,
+        0xF2A00006,
+    ]  # movz x6, then movk x6, lsl #16
+    assert code[6] >> 5 & 0xFFFF | (code[7] >> 5 & 0xFFFF) << 16 == GPIO
+    assert code[8:15] == [
+        0x8B0600A5,  # add x5, x5, x6
+        0xB94000A7,  # ldr w7, [x5]
+        0xB8404468,  # ldr w8, [x3], #4: the bits to clear
+        0x0A2800E7,  # bic w7, w7, w8
+        0xB8404468,  # ldr w8, [x3], #4: the bits to set
+        0x2A0800E7,  # orr w7, w7, w8
+        0xB90000A7,  # str w7, [x5]
+    ]
+    assert code[15] == 0x71000484
+    assert code[16] & 0xFF00001F == 0x54000001
+    assert branch(code[16], 19, 16) == CAVE + 20  # the next setting
+    # Eight million turns of a loop that writes nowhere: time for the pull to bring the
+    # pin up.
+    assert code[17] == 0x52A01004
+    assert code[18:20] == [
+        0x71000484,
+        0x54FFFFE1,
+    ]
+    assert branch(code[19], 19, 19) == CAVE + 72
+    # x0 is built from two halves, and is the data-in register of pins 32 to 63; w0 is
+    # what it holds
+    assert [word & 0xFFE0001F for word in code[20:22]] == [
+        0xD2800000,
+        0xF2A00000,
+    ]  # movz x0, then movk x0, lsl #16
+    assert code[20] >> 5 & 0xFFFF | (code[21] >> 5 & 0xFFFF) << 16 == PIN
+    assert code[22] == 0xB9400000  # ldr w0, [x0]
+    assert code[23] == 0x52800000 | 8 << 5 | 2  # mov w2, #8
+    assert code[24] & 0xFF00001F == 0x36000000
+    assert code[24] >> 19 & 31 == 8
+    assert branch(code[24], 14, 24) == CAVE + 104  # latch: held
+    assert code[25] == 0x52800000 | 1 << 5 | 2  # mov w2, #1: up
+    assert code[26] == 0x39000022  # strb w2, [x1]
+    assert code[27] == 0x7100001F | 8 << 10 | 2 << 5  # cmp w2, #8
+    assert code[28] & 0xFF00001F == 0x54000000  # b.eq
+    assert branch(code[28], 19, 28) == CAVE + 124  # held
+    assert code[29] == int.from_bytes(displaced, "little")  # what the entry held
+    assert reached(code, 30, CAVE) == GET_BOOTMODE + 4  # stock's second instruction
+    assert code[31] == 0x52800000 | 8 << 5  # mov w0, #8
+    assert code[32] == 0xD65F03C0  # ret
+    assert planted[132] == 0  # the state: not read yet
+    # Fourteen words of the fifteen: the last, the final setting's bits to set, is the
+    # padding's zero.
+    assert (
+        list(struct.unpack("<14I", planted[136:]))
+        == [word for setting in SETTINGS for word in setting][:-1]
+    )
+    assert root["patched_payload_sha256"] == HOOKED
+    assert root["image_size"] == 0xF8000  # uboot_a's size
 
 
 def test_the_route_tables_brownie_with_no_stale_state_to_upgrade_from() -> None:
@@ -1105,27 +1512,6 @@ def test_the_route_tables_brownie_with_no_stale_state_to_upgrade_from() -> None:
         assert table[State.UNLOCKED_BOOTED].run is cannoli.stage_loader
 
 
-def test_the_state_names_what_a_brownie_is_doing(
-    rig: tuple[Echo, Loader], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(cannoli, "adb_state", lambda: "device")
-    said = {
-        "getprop ro.product.device": "brownie",
-        "id -u": "0",
-        "getprop ro.adb.secure": "0",
-    }
-    monkeypatch.setattr(
-        cannoli, "adb_shell", lambda *, command, **_: said.get(command, "")
-    )
-    assert cannoli.state() == State.UNLOCKED_BOOTED
-    said["getprop ro.product.device"] = (
-        "cannoli"  # another Echo is not a rooted Brownie
-    )
-    assert cannoli.state() == State.BOOTED
-    said["getprop sys.boot_completed"] = "1"
-    assert cannoli.state() == State.STOCK_BOOTED
-
-
 def test_the_shipped_loader_tables_name_the_stock_payload_and_what_ran_on_a_unit() -> (
     None
 ):
@@ -1150,46 +1536,16 @@ def test_the_shipped_loader_tables_name_the_stock_payload_and_what_ran_on_a_unit
         assert recipe["patched_payload_sha256"] == payload
     rooted = json.loads((declaration.NAND.assets / "root-a.json").read_text())
     assert rooted["patched_payload_sha256"] == HOOKED
-    assert 970752 == declaration.NAND.stock["uboot_a"][0]
-
-
-HOOK = 0x448A4  # where the slot loaders' hook and the recovery loader's live
-STRINGS = 0xAF3A2  # the bcb long help, which the command table does not point to
-SLOT = b"bcb write 14 7 1 15 7 0\0"  # slot B active and left untried, as stock's bcb write takes it
-TRIGGER = b"idme bootmode 3\0"  # stock U-Boot's own recovery trigger, for one boot
-MARKER = b"brownie-rec-??\0"
-
-
-def words(change: dict) -> list[int]:
-    """A change's replacement bytes, as the instructions they are."""
-    data = bytes.fromhex(change["new"])
-    return [
-        int.from_bytes(data[at : at + 4], "little") for at in range(0, len(data), 4)
-    ]
-
-
-def named(code: list[int], at: int, start: int) -> int:
-    """The payload offset that the adrp at `code[at]`, with the add after it, names."""
-    adrp, add = code[at], code[at + 1]
-    assert adrp >> 24 & 0x9F == 0x90 and add >> 24 == 0x91, (hex(adrp), hex(add))
-    immediate = ((adrp >> 5 & 0x7FFFF) << 2) | (adrp >> 29 & 3)
-    immediate -= 1 << 21 if immediate & 1 << 20 else 0
-    return ((start + 4 * at) & ~0xFFF) + (immediate << 12) + (add >> 10 & 0xFFF)
-
-
-def reached(code: list[int], at: int, start: int) -> int:
-    """The payload offset a bl at `code[at]` reaches."""
-    offset = code[at] & 0x3FFFFFF
-    offset -= 1 << 26 if offset & 1 << 25 else 0
-    return start + 4 * at + 4 * offset
+    assert declaration.NAND.stock["uboot_a"][0] == 970752
 
 
 def test_the_slot_loader_is_cannoli_s_hook_at_brownie_s_addresses() -> None:
     select = json.loads((declaration.NAND.assets / "select-a.json").read_text())
     access = json.loads((declaration.NAND.assets / "access.json").read_text())
     changes = select["changes"]
-    # The access loader's two patches, the command dispatcher's check turned off, the hook in
-    # its body, the call at boot that is pointed at the hook, getvar product, the strings.
+    # The access loader's two patches, the command dispatcher's check turned off, the
+    # hook in its body, the call at boot that is pointed at the hook, getvar product,
+    # the strings.
     assert [change["offset"] for change in changes] == [
         0x3ED64,
         0x4491C,
@@ -1202,225 +1558,33 @@ def test_the_slot_loader_is_cannoli_s_hook_at_brownie_s_addresses() -> None:
     assert changes[:2] == access["changes"]
     command, fastboot, marker, *rest = bytes.fromhex(changes[-1]["new"]).split(b"\0")
     assert command == b"bcb write 15 7 1 14 7 1"  # stock's own values: slot A active
-    assert fastboot == b"fastboot usb 0" and not any(rest)
+    assert fastboot == b"fastboot usb 0"
+    assert not any(rest)
     assert marker == declaration.BCB[:-1].encode() + b"?"
     # The Echo started it and it answered `brownie-bcb-1`.
     assert select["patched_payload_sha256"] == RAN["select-a"]
 
 
-def test_the_recovery_loader_is_the_slot_hook_with_stock_s_own_recovery_trigger() -> (
-    None
-):
-    # The Echo started stock from slot B with the first recovery loader in its
-    # uboot_b: the bootloader does not run what this route writes there. So `recovery-b` is
-    # started in the RAM, as the slot loaders are, and asks stock U-Boot for the recovery itself.
-    # Stock's `check_recovery_mode`, read at 0x41ff8 in the 8349 U-Boot, boots the active slot's
-    # `-recovery` configuration when the IDME variable `bootmode` is 3, and at 0x4205c stock resets
-    # it to 1 at that boot: the trigger is good for one boot. Its `idme` command, at 0x24e0, sets
-    # a variable and writes IDME, and returns 0 only when both took. The Echo started this loader,
-    # answered `brownie-rec-11`, and came up in TWRP.
-    recovery = json.loads((declaration.NAND.assets / "recovery-b.json").read_text())
-    select = json.loads((declaration.NAND.assets / "select-a.json").read_text())
-    changes = recovery["changes"]
-    assert [change["offset"] for change in changes] == [
-        change["offset"] for change in select["changes"]
-    ]
-    # The access loader's two patches, the command dispatcher's check turned off and the call at
-    # boot that is pointed at the hook are the slot loader's own bytes.
-    same = [0, 1, 2, 4]
-    assert [changes[at]["new"] for at in same] == [
-        select["changes"][at]["new"] for at in same
-    ]
-    assert reached(words(changes[4]), 0, 0x185D8) == HOOK
-    hook, slot = words(changes[3]), words(select["changes"][3])
-    assert len(hook) == 27 and len(slot) == 17
-    assert hook[0] == slot[0] and hook[-2:] == slot[-2:]  # stp, ldp, ret
-    strings = SLOT + TRIGGER + b"fastboot usb 0\0" + MARKER
-    assert bytes.fromhex(changes[-1]["new"]) == strings
-    marker = STRINGS + len(strings) - len(MARKER)
-    for at, command, character in ((1, SLOT, 12), (11, TRIGGER, 13)):
-        # adrp and add name the command, run_command runs it, and whether it returned 0
-        # becomes a character of the marker: this is the slot loader's hook, twice over.
-        assert named(hook, at, HOOK) == STRINGS + strings.index(command)
-        assert [word & 0xFC000000 for word in hook[at + 2 : at + 7]] == [
-            word & 0xFC000000 for word in slot[3:8]
-        ]
-        assert reached(hook, at + 3, HOOK) == 0x308E8  # run_command
-        assert named(hook, at + 7, HOOK) == marker
-        assert (
-            hook[at + 9] == 0x39000000 | character << 10 | 1 << 5
-        )  # strb w0, [x1, #n]
-    assert named(hook, 21, HOOK) == STRINGS + len(SLOT + TRIGGER)
-    assert reached(hook, 24, HOOK) == 0x308E8
-    product = words(changes[5])
-    assert named(product, 0, 0x3E5E4) == marker  # getvar product answers the marker
-    assert reached(product, 2, 0x3E5E4) == 0x3E3E8  # fastboot_okay
-    assert recovery["patched_payload_sha256"] == RAN["recovery-b"]
-    # The recovery image is packed to boot that configuration, and the loader is started in
-    # the RAM: it embeds no boot command for a size to be written into.
-    assert declaration.NAND.recovery_config == b"brownie-mt8512-nand-pvt-recovery\0"
-    assert declaration.NAND.load == b""
-    assert declaration.REC == MARKER[:-3].decode() + "11"  # both commands returned 0
-
-
-CAVE = 0x151B8  # the linker's zero padding before the exception vectors, which it aligns to 2048 bytes
-GET_BOOTMODE = 0x1BDC  # what stock asks five times in a boot
-GPIO = 0x10005000  # the GPIO block, at the address stock's own device tree gives it
-PIN = 0x10005010  # data in of pins 32 to 63: the GPIO block and 16 bytes a bank
-SETTINGS = (  # a register's offset in the block, the bits of pin 40 to clear in it and those to set
-    (0x220, 0x7, 0),  # the mode: GPIO
-    (0x150, 0x100, 0),  # the direction: input
-    (0x470, 0, 0x1000),  # the input enabled
-    (0x870, 0, 0x100),  # the pull on
-    (0x910, 0x100, 0),  # and up
-)
-
-
-def signed(value: int, bits: int) -> int:
-    """A branch's immediate of `bits` bits, as the signed count of instructions it is."""
-    return value - (1 << bits) if value & 1 << bits - 1 else value
-
-
-def test_the_rooted_bootloader_answers_stock_s_boot_mode_8_on_a_held_volume_up_button() -> (
-    None
-):
-    # Volume up is SoC pin 40, KPROW0, and reads 0 while it is held: the stock kernel's device
-    # tree gives gpio-keys' volumeup that pin, a GPIO input with its pull up. Stock asks
-    # get_bootmode five times in a boot, three of them in board_late_init, once where loadcfg is
-    # chosen and once in check_recovery_mode. On 8 stock boots slot B's recovery by itself:
-    # boot_partition is set to boot_b, loadcfg takes the configuration with -recovery, and
-    # bootargs gets root=/dev/ram0 rw. So the hook answers 8, and writes nothing.
-    # A probe read the first stage leaving the key pins two ways in two boots: once as that tree
-    # has them, and once with the pull off, the input disabled and pins 40 and 42 outputs; in
-    # another boot pin 40 was on another function. So the hook sets pin 40 itself before it
-    # reads it, in five registers of the GPIO block, and waits for the pull to bring the pin up.
-    # What each register means was read from stock U-Boot's own pinctrl, which sets them for
-    # inputs and outputs: data in lies 0x10 past the block's address, 16 bytes a bank of 32
-    # pins, and pin 40 is bit 8 of bank 1.
-    root = json.loads((declaration.NAND.assets / "root-a.json").read_text())
-    changes = root["changes"]
-    # The verity decision and the kernel command line's format, as they ran on the Echo; then
-    # get_bootmode's first instruction, and the hook in the padding before the vectors.
-    assert [change["offset"] for change in changes] == [
-        0x41D54,
-        0xB82F6,
-        GET_BOOTMODE,
-        CAVE,
-    ]
-    entry, hook = changes[2], changes[3]
-    displaced = bytes.fromhex(entry["old"])
-    assert displaced == bytes.fromhex("fd7bbda9")  # stp x29, x30, [sp, #-0x30]!
-    assert reached(words(entry), 0, GET_BOOTMODE) == CAVE
-    planted = bytes.fromhex(hook["new"])
-    # The code, then the state, a byte, then the table of settings, short of its last word, which
-    # is zero as the padding is.
-    assert len(planted) == 192 and bytes.fromhex(hook["old"]) == bytes(192)
-    code = words({**hook, "new": planted[:132].hex()})
-
-    def named(word: int, at: int) -> int:
-        """The payload offset that an adr at `code[at]` names."""
-        immediate = ((word >> 5 & 0x7FFFF) << 2) | word >> 29 & 3
-        return CAVE + 4 * at + signed(immediate, 21)
-
-    def branch(word: int, bits: int, at: int) -> int:
-        """The payload offset that a conditional branch at `code[at]` reaches."""
-        return CAVE + 4 * at + 4 * signed(word >> 5 & ((1 << bits) - 1), bits)
-
-    # Not read yet, or the answer is the one kept: otherwise five settings are written.
-    assert code[0] & 0x9F00001F == 0x10000001 and named(code[0], 0) == CAVE + 132  # adr x1, the state
-    assert code[1] == 0x39400022  # ldrb w2, [x1]
-    assert code[2] & 0xFF00001F == 0x35000002  # cbnz w2
-    assert branch(code[2], 19, 2) == CAVE + 108  # decided
-    assert code[3] & 0x9F00001F == 0x10000003  # adr x3
-    assert named(code[3], 3) == CAVE + 136  # the table of settings
-    assert code[4] == 0x528000A4  # mov w4, #5: a turn for each setting
-    # Each setting: the register's offset is read from the table, the GPIO block's address is
-    # added to it, the register is read, bits are cleared and set, only pin 40's, and it is written.
-    assert code[5] == 0xB8404465  # ldr w5, [x3], #4
-    assert [word & 0xFFE0001F for word in code[6:8]] == [0xD2800006, 0xF2A00006]  # movz x6, then movk x6, lsl #16
-    assert code[6] >> 5 & 0xFFFF | (code[7] >> 5 & 0xFFFF) << 16 == GPIO
-    assert code[8:15] == [
-        0x8B0600A5,  # add x5, x5, x6
-        0xB94000A7,  # ldr w7, [x5]
-        0xB8404468,  # ldr w8, [x3], #4: the bits to clear
-        0x0A2800E7,  # bic w7, w7, w8
-        0xB8404468,  # ldr w8, [x3], #4: the bits to set
-        0x2A0800E7,  # orr w7, w7, w8
-        0xB90000A7,  # str w7, [x5]
-    ]
-    assert code[15] == 0x71000484 and code[16] & 0xFF00001F == 0x54000001  # subs w4, w4, #1; b.ne
-    assert branch(code[16], 19, 16) == CAVE + 20  # the next setting
-    # Eight million turns of a loop that writes nowhere: time for the pull to bring the pin up.
-    assert code[17] == 0x52A01004 and code[18:20] == [0x71000484, 0x54FFFFE1]  # movz w4, #0x80, lsl #16; the loop
-    assert branch(code[19], 19, 19) == CAVE + 72
-    # x0 is built from two halves, and is the data-in register of pins 32 to 63; w0 is what it holds
-    assert [word & 0xFFE0001F for word in code[20:22]] == [0xD2800000, 0xF2A00000]  # movz x0, then movk x0, lsl #16
-    assert code[20] >> 5 & 0xFFFF | (code[21] >> 5 & 0xFFFF) << 16 == PIN
-    assert code[22] == 0xB9400000  # ldr w0, [x0]
-    assert code[23] == 0x52800000 | 8 << 5 | 2  # mov w2, #8
-    assert code[24] & 0xFF00001F == 0x36000000 and code[24] >> 19 & 31 == 8  # tbz w0, #8
-    assert branch(code[24], 14, 24) == CAVE + 104  # latch: held
-    assert code[25] == 0x52800000 | 1 << 5 | 2  # mov w2, #1: up
-    assert code[26] == 0x39000022  # strb w2, [x1]
-    assert code[27] == 0x7100001F | 8 << 10 | 2 << 5  # cmp w2, #8
-    assert code[28] & 0xFF00001F == 0x54000000  # b.eq
-    assert branch(code[28], 19, 28) == CAVE + 124  # held
-    assert code[29] == int.from_bytes(displaced, "little")  # what the entry held
-    assert reached(code, 30, CAVE) == GET_BOOTMODE + 4  # stock's second instruction
-    assert code[31] == 0x52800000 | 8 << 5  # mov w0, #8
-    assert code[32] == 0xD65F03C0  # ret
-    assert planted[132] == 0  # the state: not read yet
-    # Fourteen words of the fifteen: the last, the final setting's bits to set, is the padding's zero.
-    assert list(struct.unpack("<14I", planted[136:])) == [
-        word for setting in SETTINGS for word in setting
-    ][:-1]
-    assert root["patched_payload_sha256"] == HOOKED
-    assert root["image_size"] == 0xF8000  # uboot_a's size
-
-
-def test_the_button_hook_assembles_from_its_source() -> None:
-    source = declaration.NAND.assets / "uboot_button.S"
-    text = source.read_text()
-    assert ".equ STOCK, 0x%x" % GET_BOOTMODE in text
-    assert ".equ HOOK, 0x%x" % CAVE in text
-    if not (shutil.which("llvm-mc") and shutil.which("llvm-objcopy")):
-        pytest.skip("llvm-mc and llvm-objcopy are not installed")
-    with tempfile.TemporaryDirectory() as directory:
-        obj, binary = (
-            pathlib.Path(directory) / name for name in ("hook.o", "hook.bin")
-        )
-        subprocess.run(
-            [
-                "llvm-mc",
-                "-triple=aarch64",
-                "-filetype=obj",
-                "-o",
-                str(obj),
-                str(source),
-            ],
-            check=True,
-        )
-        subprocess.run(
-            [
-                "llvm-objcopy",
-                "-O",
-                "binary",
-                "--only-section=.text",
-                str(obj),
-                str(binary),
-            ],
-            check=True,
-        )
-        assembled = binary.read_bytes()
-    root = json.loads((declaration.NAND.assets / "root-a.json").read_text())
-    entry, hook = (bytes.fromhex(change["new"]) for change in root["changes"][2:])
-    # Assembled at the payload's own offsets: nothing before get_bootmode, its branch, nothing
-    # again, then the hook where it is planted, to the last word of its table of settings, which
-    # is zero and is left to the padding.
-    assert assembled[:GET_BOOTMODE] == bytes(GET_BOOTMODE)
-    assert assembled[GET_BOOTMODE : GET_BOOTMODE + 4] == entry
-    assert assembled[GET_BOOTMODE + 4 : CAVE] == bytes(CAVE - GET_BOOTMODE - 4)
-    assert assembled[CAVE:-4] == hook and assembled[-4:] == bytes(4)
+@pytest.mark.usefixtures("rig")
+def test_the_state_names_what_a_brownie_is_doing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cannoli, "adb_state", lambda: "device")
+    said = {
+        "getprop ro.adb.secure": "0",
+        "getprop ro.product.device": "brownie",
+        "id -u": "0",
+    }
+    monkeypatch.setattr(
+        cannoli, "adb_shell", lambda *, command, **_: said.get(command, "")
+    )
+    assert cannoli.state() == State.UNLOCKED_BOOTED
+    said["getprop ro.product.device"] = (
+        "cannoli"  # another Echo is not a rooted Brownie
+    )
+    assert cannoli.state() == State.BOOTED
+    said["getprop sys.boot_completed"] = "1"
+    assert cannoli.state() == State.STOCK_BOOTED
 
 
 def test_the_stock_pins_are_the_hashes_of_the_otas_partitions() -> None:
@@ -1441,41 +1605,27 @@ def test_the_stock_pins_are_the_hashes_of_the_otas_partitions() -> None:
     assert declaration.NAND.key != cannoli_build.KEY
 
 
-def test_every_build_ships_the_uboot_and_tee_the_route_leaves_alone() -> None:
-    # Read in TWRP: the Echo carries Fire OS 6 8149, whose boot and system images
-    # are not 8349's, and it started the 8349 kernel in TWRP. The route writes 8349's system and
-    # boot image to slot A, and no U-Boot or TEE, which holds on an Echo of any build only if
-    # every build ships the same ones.
-    with (ROOT / "firebreak/devices/brownie-partitions.csv").open() as source:
-        rows = list(csv.reader(source))
-    builds: dict[str, dict[str, str]] = {}
-    for _device, _model, build, partition, _bytes, checksum in rows[1:]:
-        builds.setdefault(build, {})[partition] = checksum
-    assert len(builds) == 6
-    newest = builds["Fire OS 6 8349"]
-    for build, images in builds.items():
-        for partition in ("uboot", "tee1", "tee2"):
-            assert images[partition] == newest[partition], (build, partition)
-    older = builds["Fire OS 6 8149"]
-    assert older["boot"] != newest["boot"]
-    assert older["system"] != newest["system"]
-
-
 def test_the_tables_differ_from_cannoli_s_where_the_echos_do() -> None:
     other = cannoli.nand()
     mine = declaration.NAND
-    assert mine.fstab == "fstab.mt8512" and other.fstab == "fstab.mt8519"
+    assert mine.fstab == "fstab.mt8512"
+    assert other.fstab == "fstab.mt8519"
     assert mine.ramdisk_rc == "init.recovery.mt8512.rc"
     assert mine.recovery_config == b"brownie-mt8512-nand-pvt-recovery\0"
-    assert mine.prerequisites == {} and mine.order == () and mine.bootloader == ()
-    assert mine.bootloader_ask == "" and mine.efuse_ask == ""
+    assert mine.prerequisites == {}
+    assert mine.order == ()
+    assert mine.bootloader == ()
+    assert mine.bootloader_ask == ""
+    assert mine.efuse_ask == ""
     assert mine.images == {
         "boot_a": "boot.img",
         "system_a": "system.img",
         "uboot_a": "uboot.img",
     }
-    assert mine.made.name == "brownie-made" and mine.parts.name == "brownie-parts"
-    assert mine.assets.name == "brownie" and mine.product == "brownie"
+    assert mine.made.name == "brownie-made"
+    assert mine.parts.name == "brownie-parts"
+    assert mine.assets.name == "brownie"
+    assert mine.product == "brownie"
 
 
 def test_the_udev_rules_reach_the_bootloader_the_loader_and_both_adbs() -> None:
@@ -1493,38 +1643,29 @@ def test_the_udev_rules_reach_the_bootloader_the_loader_and_both_adbs() -> None:
     assert len(rules) == 5
 
 
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        (
-            ["backup", "--device", "brownie"],
-            "brownie takes unlock and stock only; see docs/brownie.md",
-        ),
-        (
-            ["short", "--device", "brownie"],
-            "is not shorted: its unlock starts in its bootloader's USB loader",
-        ),
-        (
-            ["unlock", "--device", "brownie", "--overlay", "nowhere.zip"],
-            "the layer cannot be read",
-        ),
-        (
-            ["unlock", "--overlay", "anywhere.zip"],
-            "--overlay goes with --device brownie or cannoli, and unlock",
-        ),
-    ],
-)
-def test_the_options_are_checked(
-    *,
-    arguments: list[str],
-    capsys: pytest.CaptureFixture[str],
-    message: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(name="argv", target=sys, value=["firebreak", *arguments])
-    with pytest.raises(SystemExit):
-        main.parsed()
-    assert message in capsys.readouterr().err
+def test_the_usb_init_is_cannoli_s_but_for_the_echo_s_name() -> None:
+    # Read in TWRP: the Echo's kernel has no `mt_usb` device, the one stock's own
+    # recovery recovery ramdisk writes the mode of, and adb enumerated without it, as
+    # `18d1:d001`, with the gadget bound to `11211000.usb`. The image that ran carried a
+    # line that wrote that node: it named nothing, and is gone. What else is Brownie's
+    # is the light ring's script, started with the bind and named as a service after it.
+    usb = (declaration.NAND.assets / "usb.rc").read_text()
+    cannolis = (cannoli_build.ASSETS / "usb.rc").read_text()
+    ring = (
+        "service brownie-leds /sbin/sh /sbin/brownie-leds.sh\n"
+        "    disabled\n"
+        "    seclabel u:r:recovery:s0\n"
+    )
+    assert usb == cannolis.replace("Cannoli-TWRP", "Brownie-TWRP").replace(
+        "cannoli-usb-bind", "brownie-usb-bind"
+    ).replace(
+        "    start brownie-usb-bind\n",
+        "    start brownie-usb-bind\n    start brownie-leds\n",
+    ) + ("\n" + ring)
+    assert "mt_usb" not in usb
+    assert not (
+        cannoli_build.ASSETS / "leds.sh"
+    ).exists()  # Cannoli's Dot has no ring to light
 
 
 def test_waiting_for_twrp_adopts_the_recovery_that_answers_by_another_serial(
@@ -1568,3 +1709,11 @@ def test_waiting_for_twrp_gives_up_rather_than_take_cannoli_s_adb_failure(
     monkeypatch.setattr(cannoli.time, "sleep", lambda _seconds: None)
     with pytest.raises(FatalError, match="keep slot B selected"):
         REAL_WAIT(echo)
+
+
+def words(change: dict) -> list[int]:
+    # A change's replacement bytes, as the instructions they are.
+    data = bytes.fromhex(change["new"])
+    return [
+        int.from_bytes(data[at : at + 4], "little") for at in range(0, len(data), 4)
+    ]

@@ -22,59 +22,21 @@ from firebreak.targets import FIREOS6, STOCK
 from firebreak.updates import cdn_ota
 
 BCB = "brownie-bcb-1"
+# Stock U-Boot resizes both boot volumes to 50 erase blocks at every boot, and attaches
+# UBI with 4 KiB pages, so a block holds 253952 bytes: read from the 8349 U-Boot's code,
+# and what the Echo's access loader reported for boot_a and boot_b.
+BOOT_VOLUME = 50 * 0x3E000
 BUILD = "8349"
-# What the recovery loader answers once stock U-Boot's own `bcb write` returned 0 and its own
-# `idme bootmode 3` did too: one character for each.
+# What the access loader will report for slot B, which stops a run before anything is
+# flashed where it differs: both as the Echo's access loader reported them.
+LIMITS = {"boot_b": BOOT_VOLUME, "uboot_b": 0xF8000}
+# The sha256 of the U-Boot payload inside that OTA's uboot.img, which every patch table
+# under assets/brownie names as the stock it was made for.
+PAYLOAD = "7681a3b9dbefc53216933df855c200e863e834cab72e7eee601268b145a08baa"
+# What the recovery loader answers once stock U-Boot's own `bcb write` returned 0 and
+# its own `idme bootmode 3` did too: one character for each.
 REC = "brownie-rec-11"
-# The loader images this route makes for Brownie, each by its table under `assets/brownie`. The
-# recovery loader is started in the RAM, as the slot loaders are: nothing of this route goes into
-# `uboot_b`. The Echo started stock from slot B with the recovery loader in that volume, so
-# stock U-Boot is asked for the recovery itself instead. `root-a` carries a button hook,
-# `uboot_button.S` beside its table: a held volume up button makes stock U-Boot answer its own
-# boot mode 8, in which it boots slot B's recovery. The Echo ran it in a loader in the RAM, and
-# booted rooted Fire OS from `root-a` with it in its `uboot_a` with the button up, and TWRP with
-# volume up held, and, restarted out of TWRP, rooted Fire OS again.
-TABLES = {
-    "access": "access",
-    "select-a": "select-a",
-    "uboot_a": "root-a",
-    "recovery-b": "recovery-b",
-}
-# All four come from Brownie's own release, none from Cannoli's: the daemon, the policy
-# tool and the UBI helper hold Cannoli's programs byte for byte, packed again by Brownie's
-# tree under names of their own.
-TREE = "https://github.com/Gamer92000/twrp_device_amazon_brownie/releases/download/"
 RELEASE = "recovery-2026-12-06/"
-RECOVERY = Download(
-    directory="twrp-brownie-3.7.0_9-0-2026-12-06",
-    name="twrp-brownie-3.7.0_9-0-2026-12-06.zip",
-    root="",
-    sha256="86cc819d56fa5661735909558f7776ea207f4c576204dc1ad903a4080b905e3d",
-    size=8348874,
-    url=TREE + RELEASE + "twrp-brownie-3.7.0_9-0-2026-12-06.zip",
-)
-ADBD = Download(
-    directory="brownie-adbd-8c38b2eb",
-    name="brownie-adbd-8c38b2eb.zip",
-    root="",
-    sha256="af43539de4b110e54e79008a1e2c5fdebf710ed93d43206db5085199b99d528c",
-    size=423863,
-    url=TREE + RELEASE + "brownie-adbd-8c38b2eb.zip",
-)
-TOOLS = Download(
-    directory="brownie-tools-0ff82b74",
-    name="brownie-tools-0ff82b74.zip",
-    root="",
-    sha256="31909aedc0698392e7140b2c025e030803b69f76076de9e6ebe5881586468a82",
-    size=163914,
-    url=TREE + RELEASE + "brownie-tools-0ff82b74.zip",
-)
-UBIVOL = Download(
-    name="ubivol.img",
-    sha256="8b9aa06adf53a6d6eee3e76a91dbfcc14c4a5990186df1283d2f158341041eff",
-    size=406036,
-    url=TREE + RELEASE + "ubivol.img",
-)
 SOLDERED_USB = (
     "This Echo's bootloader has its USB loader reached over wires soldered to its"
     " board, as Cannoli's does. Its pads are a six-pad header under the rubber foot,"
@@ -82,17 +44,6 @@ SOLDERED_USB = (
     " soldering. A step that needs the loader asks for the Echo's power to be cut and"
     " connected again while firebreak listens for it."
 )
-# Stock U-Boot resizes both boot volumes to 50 erase blocks at every boot, and attaches UBI
-# with 4 KiB pages, so a block holds 253952 bytes: read from the 8349 U-Boot's code, and
-# what the Echo's access loader reported for boot_a and boot_b.
-BOOT_VOLUME = 50 * 0x3E000
-# What the access loader will report for slot B, which stops a run before anything is
-# flashed where it differs: both as the Echo's access loader reported them.
-LIMITS = {"boot_b": BOOT_VOLUME, "uboot_b": 0xF8000}
-# The sha256 of the U-Boot payload inside that OTA's uboot.img, which every patch table
-# under assets/brownie names as the stock it was made for.
-PAYLOAD = "7681a3b9dbefc53216933df855c200e863e834cab72e7eee601268b145a08baa"
-
 BROWNIE = Device(
     features=frozenset({Feature.AB_SLOTS, Feature.UBI}),
     models=frozenset({"AEOBN"}),
@@ -103,6 +54,21 @@ BROWNIE = Device(
     twrp_models=frozenset({"Brownie-TWRP", "omni_brownie"}),
     unlock_keeps_misc=True,
 )
+# The loader images this route makes for Brownie, each by its table under
+# `assets/brownie`. The recovery loader is started in the RAM, as the slot loaders are:
+# nothing of this route goes into `uboot_b`. The Echo started stock from slot B with the
+# recovery loader in that volume, so stock U-Boot is asked for the recovery itself
+# instead. `root-a` carries a button hook, `uboot_button.S` beside its table: a held
+# volume up button makes stock U-Boot answer its own boot mode 8, in which it boots slot
+# B's recovery. The Echo ran it in a loader in the RAM, and booted rooted Fire OS from
+# `root-a` with it in its `uboot_a` with the button up, and TWRP with volume up held,
+# and, restarted out of TWRP, rooted Fire OS again.
+TABLES = {
+    "access": "access",
+    "recovery-b": "recovery-b",
+    "select-a": "select-a",
+    "uboot_a": "root-a",
+}
 # What the route needs of the 8349 OTA, read from its payload with firebreak's own
 # reader. Its six builds ship one bootloader, one U-Boot and one TEE, and no SCP and
 # no MCUPM; what an Echo on older firmware carries, nothing has read.
@@ -157,6 +123,41 @@ NAND = Nand(
         ),
     },
     system_limit=124944384,
+)
+# All four come from Brownie's own release, none from Cannoli's: the daemon, the policy
+# tool and the UBI helper hold Cannoli's programs byte for byte, packed again by
+# Brownie's tree under names of their own.
+TREE = "https://github.com/Gamer92000/twrp_device_amazon_brownie/releases/download/"
+ADBD = Download(
+    directory="brownie-adbd-8c38b2eb",
+    name="brownie-adbd-8c38b2eb.zip",
+    root="",
+    sha256="af43539de4b110e54e79008a1e2c5fdebf710ed93d43206db5085199b99d528c",
+    size=423863,
+    url=TREE + RELEASE + "brownie-adbd-8c38b2eb.zip",
+)
+RECOVERY = Download(
+    directory="twrp-brownie-3.7.0_9-0-2026-12-06",
+    name="twrp-brownie-3.7.0_9-0-2026-12-06.zip",
+    root="",
+    sha256="86cc819d56fa5661735909558f7776ea207f4c576204dc1ad903a4080b905e3d",
+    size=8348874,
+    url=TREE + RELEASE + "twrp-brownie-3.7.0_9-0-2026-12-06.zip",
+)
+
+TOOLS = Download(
+    directory="brownie-tools-0ff82b74",
+    name="brownie-tools-0ff82b74.zip",
+    root="",
+    sha256="31909aedc0698392e7140b2c025e030803b69f76076de9e6ebe5881586468a82",
+    size=163914,
+    url=TREE + RELEASE + "brownie-tools-0ff82b74.zip",
+)
+UBIVOL = Download(
+    name="ubivol.img",
+    sha256="8b9aa06adf53a6d6eee3e76a91dbfcc14c4a5990186df1283d2f158341041eff",
+    size=406036,
+    url=TREE + RELEASE + "ubivol.img",
 )
 
 
